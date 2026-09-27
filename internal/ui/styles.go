@@ -11,7 +11,8 @@ import (
 // painted, so the terminal's own background never shows through.
 var (
 	bg        = lipgloss.Color("#161b22") // app background
-	barBg     = lipgloss.Color("#21262d") // header, status bar, diff title
+	barBg     = lipgloss.Color("#21262d") // status bar, diff title
+	topBg     = lipgloss.Color("#0d1117") // the header, darker so it stands apart from the diff title
 	fg        = lipgloss.Color("#e6edf3")
 	muted     = lipgloss.Color("#7d8590")
 	faint     = lipgloss.Color("#484f58")
@@ -44,7 +45,8 @@ var (
 	dimStyle    = base.Foreground(muted)
 	sepStyle    = base.Foreground(boxBorder)
 	sectionSt   = base.Foreground(muted).Bold(true)
-	appNameSt   = bar.Foreground(accent).Bold(true)
+	topBar      = lipgloss.NewStyle().Background(topBg).Foreground(fg)
+	appNameSt   = topBar.Foreground(accent).Bold(true)
 	branchSt    = lipgloss.NewStyle().Background(branchBg).Foreground(expFg).Padding(0, 1)
 	markerStyle = base.Foreground(accent)
 	errStyle    = bar.Foreground(errFg)

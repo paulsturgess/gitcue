@@ -70,10 +70,14 @@ func fill(lines []string, w, h int) []string {
 }
 
 func (m *Model) viewHeader() string {
-	s := appNameSt.Render(" gitcue ") +
-		bar.Foreground(muted).Render(" "+filepath.Base(m.repo.Root)+"  on ") +
-		branchSt.Render(m.branch)
-	return fit(s, m.width, bar)
+	left := topBar.Render(" ") + topBar.Bold(true).Render(filepath.Base(m.repo.Root)) +
+		topBar.Foreground(muted).Render(" on ") + branchSt.Render(m.branch)
+	right := appNameSt.Render("gitcue ")
+	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)
+	if gap < 1 { // too narrow for both: the repo and branch matter more
+		return fit(left, m.width, topBar)
+	}
+	return left + topBar.Render(strings.Repeat(" ", gap)) + right
 }
 
 func (m *Model) viewStatus() string {
@@ -133,7 +137,7 @@ func (m *Model) viewFiles(w, h int) []string {
 			if n := m.stagedCount(); n > 0 {
 				heading += fmt.Sprintf(" · %d staged", n)
 			}
-			lines = append(lines, fit(sectionSt.Render(" "+strings.ToUpper(it.heading))+dimStyle.Render(heading), w, base))
+			lines = append(lines, fit(sectionSt.Render(" "+it.heading)+dimStyle.Render(heading), w, base))
 			continue
 		}
 		f := m.files[it.entry]
