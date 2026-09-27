@@ -25,6 +25,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case m.committing:
 			return m, m.handleCommitMouse(tea.MouseEvent(msg))
+		case m.previewing:
+			m.handlePreviewMouse(tea.MouseEvent(msg))
 		case !m.confirmQuit:
 			m.handleMouse(tea.MouseEvent(msg))
 		}
@@ -47,6 +49,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return m.startCommit()
 		}
 		return nil // n, esc or anything else: stay
+	}
+	if m.previewing && m.handlePreviewKey(msg) {
+		return nil
 	}
 	inDiff := m.focus == diffPane
 	switch msg.String() {
@@ -88,6 +93,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	case "r":
 		m.refresh()
 		m.setMsg("Refreshed.")
+	case " ":
+		m.openPreview()
 	case "c":
 		return m.startCommit()
 	case "s":
@@ -119,6 +126,42 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		m.move(1 << 30)
 	}
 	return nil
+}
+
+// handlePreviewKey handles a key while the Markdown preview is open,
+// reporting false for keys that should work as usual: quitting, refreshing
+// and moving between files.
+func (m *Model) handlePreviewKey(msg tea.KeyMsg) bool {
+	switch msg.String() {
+	case "q", "ctrl+c", "r", "[", "]":
+		return false
+	case " ", "esc":
+		m.closePreview()
+	case "m":
+		m.togglePreviewRaw()
+	case "up", "k":
+		m.scrollPreview(-1)
+	case "down", "j":
+		m.scrollPreview(1)
+	case "pgup", "ctrl+u":
+		m.scrollPreview(-m.diffHeight() / 2)
+	case "pgdown", "ctrl+d":
+		m.scrollPreview(m.diffHeight() / 2)
+	case "home", "g":
+		m.scrollPreview(-1 << 30)
+	case "end", "G":
+		m.scrollPreview(1 << 30)
+	}
+	return true // anything else does nothing, so nothing changes by surprise
+}
+
+func (m *Model) handlePreviewMouse(ev tea.MouseEvent) {
+	switch ev.Button {
+	case tea.MouseButtonWheelUp:
+		m.scrollPreview(-3)
+	case tea.MouseButtonWheelDown:
+		m.scrollPreview(3)
+	}
 }
 
 func (m *Model) move(d int) {

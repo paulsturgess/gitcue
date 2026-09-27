@@ -14,6 +14,7 @@ changes, stage whole files or individual changes, and commit.
 - Toggle **whole files**, **individual changes** or **single lines**, in
   and out of the commit
 - **Commit** with a summary and description
+- **Preview** Markdown files, rendered full screen
 - Shows the current **branch**
 - Mouse support: click files, click a line number to toggle that line (or
   drag over line numbers to toggle several), click
@@ -52,6 +53,7 @@ Run `gitcue` inside a git repository. The Homebrew install also adds a
 | | `f` | Toggle full-screen diff (hides the file list) |
 | | `[` / `]` | Previous / next file (works in full screen too) |
 | | `c` | Commit staged changes: fill in the summary (and optional description), then `tab` to the Commit button and press `enter`, or click it. `esc` cancels |
+| | `space` | Preview a Markdown file (its working-tree version), rendered full screen. `↑` `↓`, `pgup` `pgdown` and `g` `G` scroll, `m` flips between the rendered view and the source, `[` / `]` move to other files, `space` or `esc` closes it |
 | | `r` | Refresh (also happens automatically when the terminal regains focus) |
 | | `esc` | Back: leave full screen, return to the file list, or cancel the commit dialog |
 | | `q` | Quit (asks first if you have an unfinished commit message; `ctrl+c` always quits immediately) |

@@ -39,6 +39,7 @@ var (
 	errFg     = lipgloss.Color("#ff7b72")
 	branchBg  = lipgloss.Color("#1c2d45")
 	boxBorder = lipgloss.Color("#30363d")
+	codeBg    = lipgloss.Color("#0d1117") // code blocks in the Markdown preview
 
 	base        = lipgloss.NewStyle().Background(bg).Foreground(fg)
 	bar         = lipgloss.NewStyle().Background(barBg).Foreground(fg)

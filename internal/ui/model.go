@@ -8,6 +8,7 @@ package ui
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textarea"
@@ -88,6 +89,17 @@ type Model struct {
 	offset   int
 
 	fullscreen bool // diff uses the whole width, file list hidden
+
+	// A full-screen rendered preview of a Markdown file's working-tree
+	// version, replacing the diff until it's closed. m flips it to the raw
+	// source and back.
+	previewing     bool
+	previewRaw     bool     // showing the source rather than the rendered view
+	previewLines   []string // rendered, nil until needed
+	previewWidth   int      // width previewLines was rendered at
+	previewOffset  int
+	prevFullscreen bool // state to restore when the preview closes
+	prevFocus      pane
 
 	// A mouse drag over line numbers, from row dragFrom to row dragTo.
 	dragging         bool
@@ -201,11 +213,13 @@ func (m *Model) loadDiff() {
 	}
 	if f == nil {
 		m.diffPath = ""
+		m.closePreview()
 		info("No changes. Working tree clean.")
 		return
 	}
 	changedFile := f.Path != m.diffPath
 	m.diffPath = f.Path
+	defer m.syncPreview(changedFile)
 	if f.Unmerged {
 		info("This file has merge conflicts. Resolve them in your editor, then stage it with s.")
 		return
@@ -699,4 +713,93 @@ func (m *Model) stagedLines() (staged, total int) {
 		}
 	}
 	return staged, total
+}
+
+// isMarkdown reports whether path looks like a Markdown file.
+func isMarkdown(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".md", ".markdown":
+		return true
+	}
+	return false
+}
+
+// canPreview reports whether the current file can be previewed: a Markdown
+// file that still exists in the working tree.
+func (m *Model) canPreview() bool {
+	f := m.current()
+	return f != nil && isMarkdown(f.Path) && m.newLines != nil
+}
+
+// openPreview shows the current file rendered as Markdown, full screen.
+func (m *Model) openPreview() {
+	if !m.canPreview() {
+		m.setErrText("Preview is only available for Markdown files.")
+		return
+	}
+	m.previewing = true
+	m.prevFullscreen, m.prevFocus = m.fullscreen, m.focus
+	m.fullscreen, m.focus = true, diffPane
+	m.previewLines, m.previewOffset, m.previewRaw = nil, 0, false
+}
+
+// closePreview returns to whatever the preview replaced.
+func (m *Model) closePreview() {
+	if !m.previewing {
+		return
+	}
+	m.previewing, m.previewLines = false, nil
+	m.fullscreen, m.focus = m.prevFullscreen, m.prevFocus
+	m.clampCursor()
+}
+
+// syncPreview keeps an open preview in step with the file it shows: it's
+// re-rendered when the file changes, follows [ and ] to other Markdown
+// files, and closes on anything else.
+func (m *Model) syncPreview(changedFile bool) {
+	if !m.previewing {
+		return
+	}
+	if !m.canPreview() {
+		m.closePreview()
+		m.focus = diffPane
+		return
+	}
+	m.previewLines = nil
+	if changedFile {
+		m.previewOffset = 0
+	}
+}
+
+// preview returns the rendered lines of the preview, rendering them for the
+// current width if needed.
+func (m *Model) preview() []string {
+	if m.previewLines == nil || m.previewWidth != m.width {
+		m.previewWidth = m.width
+		if m.previewRaw {
+			m.previewLines = renderSource(m.newLines, m.width)
+		} else {
+			m.previewLines = renderMarkdown(strings.Join(m.newLines, "\n"), m.width)
+		}
+	}
+	return m.previewLines
+}
+
+func (m *Model) scrollPreview(d int) {
+	h := m.diffHeight()
+	m.previewOffset = min(max(m.previewOffset+d, 0), max(len(m.preview())-h, 0))
+}
+
+// togglePreviewRaw flips between the rendered preview and the source,
+// keeping the same relative position in the file: their lines don't match
+// one to one, so this is as close as it gets.
+func (m *Model) togglePreviewRaw() {
+	h := m.diffHeight()
+	frac := 0.0
+	if maxOff := len(m.preview()) - h; maxOff > 0 {
+		frac = float64(m.previewOffset) / float64(maxOff)
+	}
+	m.previewRaw, m.previewLines = !m.previewRaw, nil
+	m.previewOffset = int(frac*float64(max(len(m.preview())-h, 0)) + 0.5)
+	m.scrollPreview(0)
 }

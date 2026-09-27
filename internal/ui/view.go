@@ -26,9 +26,12 @@ func (m *Model) View() string {
 	}
 
 	var right []string
-	if m.committing {
+	switch {
+	case m.committing:
 		right = m.viewCommit(dw, bh)
-	} else {
+	case m.previewing:
+		right = m.viewPreview(dw, bh)
+	default:
 		right = m.viewDiff(dw, bh)
 	}
 
@@ -103,6 +106,12 @@ func (m *Model) viewStatus() string {
 	switch {
 	case m.committing:
 		keys = [][2]string{{"tab", "next field"}, {"enter", "commit (on the button)"}, {"esc", "cancel"}}
+	case m.previewing:
+		mode := [2]string{"m", "source"}
+		if m.previewRaw {
+			mode = [2]string{"m", "preview"}
+		}
+		keys = [][2]string{{"↑↓", "scroll"}, mode, {"space/esc", "close preview"}, {"[ ]", "prev/next file"}, {"q", "quit"}}
 	case m.focus == diffPane:
 		screen := [2]string{"f", "full screen"}
 		if m.fullscreen {
@@ -111,8 +120,11 @@ func (m *Model) viewStatus() string {
 		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"s", "toggle line"},
 			{"e/E", "expand"}, screen, {"[ ]", "prev/next file"}, {"c", "commit"}, {"q", "quit"}}
 	default:
-		keys = [][2]string{{"↑↓", "select"}, {"s", "toggle file"}, {"enter", "view diff"}, {"f", "full screen"},
-			{"c", "commit"}, {"r", "refresh"}, {"q", "quit"}}
+		keys = [][2]string{{"↑↓", "select"}, {"s", "toggle file"}, {"enter", "view diff"}}
+		if m.canPreview() {
+			keys = append(keys, [2]string{"space", "preview"})
+		}
+		keys = append(keys, [][2]string{{"f", "full screen"}, {"c", "commit"}, {"r", "refresh"}, {"q", "quit"}}...)
 	}
 	var b strings.Builder
 	b.WriteString(bar.Render(" "))
@@ -190,6 +202,23 @@ func (m *Model) viewDiff(w, h int) []string {
 	for i := m.offset; i < end; i++ {
 		highlight := (i == m.cursor && m.focus == diffPane) || m.inDrag(i)
 		lines = append(lines, m.renderRow(m.rows[i], w, numW, highlight, curHunk))
+	}
+	return fill(lines, w, h)
+}
+
+func (m *Model) viewPreview(w, h int) []string {
+	mode := "Preview"
+	if m.previewRaw {
+		mode = "Source"
+	}
+	t := bar.Foreground(muted).Render(fmt.Sprintf(" %d/%d", m.sel+1, len(m.files))) +
+		bar.Bold(true).Render(" "+m.diffPath) + bar.Foreground(muted).Render("  "+mode+" (working tree)")
+	lines := []string{fit(t, w, bar)}
+	rendered := m.preview()
+	m.scrollPreview(0) // re-rendering at a new width or after an edit can shorten it
+	end := min(m.previewOffset+h-1, len(rendered))
+	for _, l := range rendered[m.previewOffset:end] {
+		lines = append(lines, paint(l, w))
 	}
 	return fill(lines, w, h)
 }

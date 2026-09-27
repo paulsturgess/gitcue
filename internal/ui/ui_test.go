@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/paulsturgess/gitcue/internal/diff"
 	"github.com/paulsturgess/gitcue/internal/git"
@@ -503,5 +505,156 @@ func TestCommitButtonDisabledWithoutSummary(t *testing.T) {
 	out, _ := exec.Command("git", "-C", dir, "log", "--oneline").Output()
 	if !m.committing || strings.Count(string(out), "\n") != 1 {
 		t.Fatalf("nothing should be committed without a summary:\n%s", out)
+	}
+}
+
+func TestMarkdownPreview(t *testing.T) {
+	m, dir := setup(t)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "doc.md"), []byte("# Big Title\n\nSome **bold** text.\n\n## Sub Heading\n\n#### Deep Heading\n"), 0o644)
+	m.refresh()
+	space := tea.KeyMsg{Type: tea.KeySpace}
+
+	m.Update(space) // a.txt
+	if m.previewing || !m.msgErr {
+		t.Fatal("space on a non-Markdown file should explain, not preview")
+	}
+	m.msg = ""
+	if bar := ansi.Strip(m.viewStatus()); !strings.Contains(bar, "toggle file") || strings.Contains(bar, "preview") {
+		t.Fatal("the preview hint should only show for Markdown files")
+	}
+
+	m.selectEntry(2)
+	if m.current().Path != "doc.md" {
+		t.Fatalf("expected doc.md selected, got %s", m.current().Path)
+	}
+	m.msg = ""
+	if !strings.Contains(ansi.Strip(m.viewStatus()), "space preview") {
+		t.Fatal("the file list should hint at the preview for a Markdown file")
+	}
+	m.Update(space)
+	if !m.previewing || !m.fullscreen {
+		t.Fatal("space on a Markdown file should open a full-screen preview")
+	}
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "Big Title") || !strings.Contains(view, "Deep Heading") ||
+		strings.Contains(view, "#") || strings.Contains(view, "**bold**") {
+		t.Fatalf("expected rendered Markdown:\n%s", view)
+	}
+
+	key(m, "s") // ignored while previewing
+	if s := cached(t, dir); s != "" {
+		t.Fatalf("s should do nothing in the preview:\n%s", s)
+	}
+
+	m.Update(space)
+	if m.previewing || m.fullscreen || m.focus != filesPane {
+		t.Fatal("space again should close the preview and restore the previous layout")
+	}
+
+	// [ to a non-Markdown file drops back to its diff.
+	m.Update(space)
+	key(m, "[")
+	if m.previewing || m.current().Path != "b.txt" || m.focus != diffPane || m.fullscreen {
+		t.Fatalf("[ onto b.txt should close the preview, got previewing=%v fullscreen=%v", m.previewing, m.fullscreen)
+	}
+}
+
+func TestPreviewScrollSurvivesResize(t *testing.T) {
+	m, dir := setup(t)
+	os.WriteFile(filepath.Join(dir, "doc.md"), []byte(strings.Repeat("A long paragraph of words that wraps. ", 200)+"\n"), 0o644)
+	m.refresh()
+	m.selectEntry(1)
+	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	m.Update(tea.WindowSizeMsg{Width: 30, Height: 20})
+	key(m, "G")
+	m.Update(tea.WindowSizeMsg{Width: 300, Height: 20})
+	m.View() // must not panic now the rendered text is shorter
+	if m.previewOffset > max(len(m.preview())-m.diffHeight(), 0) {
+		t.Fatal("offset should be clamped after a resize")
+	}
+}
+
+func TestPreviewSourceToggle(t *testing.T) {
+	m, dir := setup(t)
+	long := strings.Repeat("word ", 60)
+	os.WriteFile(filepath.Join(dir, "doc.md"), []byte("# Big Title\n\n"+long+"\n\n## Sub Heading\n"), 0o644)
+	m.refresh()
+	m.selectEntry(1)
+	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+
+	key(m, "m")
+	view := ansi.Strip(m.View())
+	if !m.previewRaw || !strings.Contains(view, "Source (working tree)") ||
+		!strings.Contains(view, "# Big Title") || !strings.Contains(view, "## Sub Heading") {
+		t.Fatalf("m should show the raw source:\n%s", view)
+	}
+	for _, l := range strings.Split(view, "\n") {
+		if w := ansi.StringWidth(l); w > 100 {
+			t.Fatalf("long source lines should wrap to the screen, got width %d", w)
+		}
+	}
+	if !strings.Contains(view, "  5  ## Sub Heading") {
+		t.Fatalf("source lines should be numbered, with wrapped rows unnumbered:\n%s", view)
+	}
+
+	key(m, "m")
+	if m.previewRaw || strings.Contains(ansi.Strip(m.View()), "# Big Title") {
+		t.Fatal("m again should go back to the rendered preview")
+	}
+
+	key(m, "m")
+	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	if m.previewRaw {
+		t.Fatal("reopening the preview should start on the rendered view")
+	}
+}
+
+func TestPreviewCodeBlocks(t *testing.T) {
+	md := strings.Join([]string{
+		"Intro.",
+		"```go",
+		"func main() {}",
+		"",
+		"x := 1",
+		"```",
+		"- item",
+		"",
+		"  ~~~",
+		"  in a list",
+		"  ~~~",
+		"",
+		"````md",
+		"```",
+		"inner fence",
+		"```",
+		"````",
+		"Outro.",
+	}, "\n")
+	lines := renderMarkdown(md, 60)
+	out := ansi.Strip(strings.Join(lines, "\n"))
+	for _, want := range []string{"Intro.", "• item", "func main() {}", "x := 1", "in a list", "```", "inner fence", "Outro."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, codeToken) || strings.Contains(out, "```go") || strings.Contains(out, "~~~") {
+		t.Fatalf("fences and placeholders shouldn't show:\n%s", out)
+	}
+	// The blank line inside the Go block is part of the panel, so it keeps
+	// the code background all the way across.
+	bgSeq := "48;2;13;17;23"
+	defer lipgloss.SetColorProfile(lipgloss.ColorProfile())
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lines = renderMarkdown(md, 60)
+	var inBlock int
+	for _, l := range lines {
+		if strings.Contains(l, bgSeq) {
+			inBlock++
+		}
+	}
+	if inBlock < 5+1+4 { // Go panel (padding, 3 lines, padding), list panel, nested
+		t.Fatalf("expected the code blocks drawn on the code background, got %d rows", inBlock)
 	}
 }
