@@ -1,0 +1,702 @@
+// Package ui is the Bubble Tea interface: a file list on the left and the
+// selected file's diff on the right.
+//
+// Like GitHub Desktop, each file shows a single diff of everything changed
+// since the last commit, and each change is marked staged or not. Staging
+// still happens in git's index, so other git tools see the same thing.
+package ui
+
+import (
+	"errors"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textarea"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/paulsturgess/gitcue/internal/diff"
+	"github.com/paulsturgess/gitcue/internal/git"
+)
+
+// expandStep is how many hidden lines one expand reveals.
+const expandStep = 20
+
+type pane int
+
+const (
+	filesPane pane = iota
+	diffPane
+)
+
+// listItem is a row in the file pane: a heading or a file.
+type listItem struct {
+	heading string
+	entry   int // index into Model.files, -1 for headings
+}
+
+// commitField is what has focus in the commit form; tab cycles through them.
+type commitField int
+
+const (
+	summaryField commitField = iota
+	descriptionField
+	commitButton
+)
+
+type rowKind int
+
+const (
+	codeRow rowKind = iota
+	expanderRow
+	infoRow
+)
+
+// row is one rendered line of the diff pane.
+type row struct {
+	kind   rowKind
+	line   diff.Line
+	staged bool // for +/- lines: whether this change is in the index
+	hunk   int  // hunk index, -1 for lines outside any hunk
+	gap    int  // for expanderRow
+	hidden int  // for expanderRow
+	text   string
+}
+
+// reveal records how much of a gap has been expanded, from each end.
+type reveal struct{ top, bottom int }
+
+type Model struct {
+	repo          *git.Repo
+	width, height int
+	focus         pane
+
+	branch     string
+	files      []git.File
+	items      []listItem
+	sel        int // index into files, -1 when there are none
+	listOffset int
+
+	diffPath string
+	diffRaw  string
+	fd       *diff.File // last commit -> working tree: what's displayed
+	sfd      *diff.File // last commit -> index: what's staged
+	ufd      *diff.File // index -> working tree: what isn't
+	newLines []string   // full working-tree file, nil when unavailable
+	reveals  map[int]reveal
+	rows     []row
+	cursor   int
+	offset   int
+
+	fullscreen bool // diff uses the whole width, file list hidden
+
+	// A mouse drag over line numbers, from row dragFrom to row dragTo.
+	dragging         bool
+	dragFrom, dragTo int
+
+	committing  bool
+	title       textinput.Model
+	body        textarea.Model
+	commitErr   string
+	commitField commitField
+
+	confirmQuit bool // q was pressed with a draft commit message
+
+	msg    string
+	msgErr bool
+}
+
+// New creates the UI for repo.
+func New(repo *git.Repo) *Model {
+	ti := textinput.New()
+	ti.Placeholder = "Summary (required)"
+	ti.Prompt = ""
+	ti.TextStyle, ti.PromptStyle, ti.PlaceholderStyle = base, base, dimStyle
+	ti.Cursor.Style, ti.Cursor.TextStyle = base, base
+
+	ta := textarea.New()
+	ta.Placeholder = "Optional"
+	ta.ShowLineNumbers = false
+	ta.Prompt = ""
+	taStyle := textarea.Style{
+		Base: base, CursorLine: base, CursorLineNumber: dimStyle, EndOfBuffer: dimStyle,
+		LineNumber: dimStyle, Placeholder: dimStyle, Prompt: base, Text: base,
+	}
+	ta.FocusedStyle, ta.BlurredStyle = taStyle, taStyle
+	ta.Cursor.Style, ta.Cursor.TextStyle = base, base
+	ta.Blur()
+
+	m := &Model{repo: repo, sel: -1, title: ti, body: ta, reveals: map[int]reveal{}}
+	m.refresh()
+	return m
+}
+
+func (m *Model) Init() tea.Cmd { return nil }
+
+func (m *Model) current() *git.File {
+	if m.sel < 0 || m.sel >= len(m.files) {
+		return nil
+	}
+	return &m.files[m.sel]
+}
+
+func (m *Model) setMsg(s string)     { m.msg, m.msgErr = s, false }
+func (m *Model) setErr(err error)    { m.msg, m.msgErr = err.Error(), true }
+func (m *Model) setErrText(s string) { m.msg, m.msgErr = s, true }
+
+// stagedCount is the number of files with anything staged.
+func (m *Model) stagedCount() int {
+	n := 0
+	for _, f := range m.files {
+		if f.State() != git.NotStaged {
+			n++
+		}
+	}
+	return n
+}
+
+// refresh re-reads git status and the selected file's diff, keeping the
+// selection on the same file (or the same position in the list).
+func (m *Model) refresh() {
+	m.branch = m.repo.Branch()
+	files, err := m.repo.Status()
+	if err != nil {
+		m.setErr(err)
+		return
+	}
+
+	prevPath, prevPos := "", m.sel
+	if f := m.current(); f != nil {
+		prevPath = f.Path
+	}
+	m.files = files
+
+	m.items = m.items[:0]
+	if len(m.files) > 0 {
+		m.items = append(m.items, listItem{heading: "Changes", entry: -1})
+		for i := range m.files {
+			m.items = append(m.items, listItem{entry: i})
+		}
+	}
+
+	m.sel = -1
+	for i, f := range m.files {
+		if f.Path == prevPath {
+			m.sel = i
+		}
+	}
+	if m.sel < 0 && len(m.files) > 0 {
+		m.sel = min(max(prevPos, 0), len(m.files)-1)
+	}
+	m.ensureListVisible()
+	m.loadDiff()
+}
+
+// loadDiff loads the selected file's diffs and rebuilds the diff rows.
+func (m *Model) loadDiff() {
+	f := m.current()
+	info := func(text string) {
+		m.diffRaw, m.fd, m.sfd, m.ufd, m.newLines = "", nil, nil, nil, nil
+		m.rows = []row{{kind: infoRow, text: text}}
+		m.cursor, m.offset = 0, 0
+	}
+	if f == nil {
+		m.diffPath = ""
+		info("No changes. Working tree clean.")
+		return
+	}
+	changedFile := f.Path != m.diffPath
+	m.diffPath = f.Path
+	if f.Unmerged {
+		info("This file has merge conflicts. Resolve them in your editor, then stage it with s.")
+		return
+	}
+
+	raw, err := m.repo.DiffHead(*f)
+	if err != nil {
+		info(err.Error())
+		return
+	}
+	if changedFile || raw != m.diffRaw {
+		m.reveals = map[int]reveal{}
+	}
+	changedDiff := raw != m.diffRaw
+	m.diffRaw = raw
+	m.fd = diff.Parse(raw)
+
+	// The staged and unstaged halves, used to mark each line and to stage it.
+	m.sfd, m.ufd = &diff.File{}, m.fd
+	if !f.Untracked {
+		s, errS := m.repo.Diff(*f, true)
+		u, errU := m.repo.Diff(*f, false)
+		if err := errors.Join(errS, errU); err != nil {
+			info(err.Error())
+			return
+		}
+		m.sfd, m.ufd = diff.Parse(s), diff.Parse(u)
+	}
+
+	m.newLines = nil
+	if !m.fd.Binary && !m.fd.Deleted {
+		if text, ok := m.repo.NewSideText(*f, false); ok {
+			m.newLines = splitLines(text)
+		}
+	}
+	m.buildRows()
+
+	if changedFile {
+		m.cursor, m.offset = 0, 0
+		if starts := m.hunkStarts(); len(starts) > 0 {
+			m.cursor = starts[0]
+			m.offset = max(0, m.cursor-3)
+		}
+	} else if changedDiff {
+		m.cursor = m.nearestChangeRow(m.cursor)
+	}
+	m.clampCursor()
+}
+
+func splitLines(s string) []string {
+	s = strings.TrimSuffix(s, "\n")
+	if s == "" {
+		return []string{}
+	}
+	return strings.Split(s, "\n")
+}
+
+// isStaged reports whether a +/- line of the full diff is in the index.
+func (m *Model) isStaged(l diff.Line) bool {
+	switch l.Kind {
+	case diff.Removed:
+		_, _, ok := m.sfd.Find(diff.Removed, l.Old)
+		return ok
+	case diff.Added:
+		_, _, ok := m.ufd.Find(diff.Added, l.New)
+		return !ok
+	}
+	return false
+}
+
+// buildRows lays out the diff: each hunk, with the unchanged lines between
+// hunks collapsed into expander rows unless they've been revealed.
+func (m *Model) buildRows() {
+	m.rows = m.rows[:0]
+	fd := m.fd
+	switch {
+	case fd.Binary:
+		m.rows = append(m.rows, row{kind: infoRow, text: "Binary file changed."})
+		return
+	case len(fd.Hunks) == 0:
+		m.rows = append(m.rows, row{kind: infoRow, text: "No content changes (file mode or metadata only)."})
+		return
+	}
+
+	total := len(m.newLines)
+	for i, g := range fd.Gaps(total) {
+		if size := g.Size(); m.newLines != nil && size > 0 {
+			rv := m.reveals[i]
+			top := min(rv.top, size)
+			bottom := min(rv.bottom, size-top)
+			for n := g.Start; n < g.Start+top; n++ {
+				m.rows = append(m.rows, m.gapLine(g, n))
+			}
+			if hidden := size - top - bottom; hidden > 0 {
+				m.rows = append(m.rows, row{kind: expanderRow, hunk: -1, gap: i, hidden: hidden})
+			}
+			for n := g.End - bottom + 1; n <= g.End; n++ {
+				m.rows = append(m.rows, m.gapLine(g, n))
+			}
+		}
+		if i < len(fd.Hunks) {
+			for _, l := range fd.Hunks[i].Lines {
+				m.rows = append(m.rows, row{kind: codeRow, line: l, hunk: i, staged: m.isStaged(l)})
+			}
+		}
+	}
+}
+
+func (m *Model) gapLine(g diff.Gap, n int) row {
+	text := ""
+	if n-1 < len(m.newLines) {
+		text = m.newLines[n-1]
+	}
+	return row{kind: codeRow, hunk: -1, line: diff.Line{Kind: diff.Context, Text: text, Old: n + g.Offset, New: n}}
+}
+
+// hunkStarts returns the row index of each hunk's first added/removed line.
+func (m *Model) hunkStarts() []int {
+	var starts []int
+	last := -1
+	for i, r := range m.rows {
+		if isChange(r) && r.hunk != last {
+			starts = append(starts, i)
+			last = r.hunk
+		}
+	}
+	return starts
+}
+
+func (m *Model) expand(gap int, all bool) {
+	if m.fd == nil {
+		return
+	}
+	gaps := m.fd.Gaps(len(m.newLines))
+	if gap < 0 || gap >= len(gaps) {
+		return
+	}
+	size := gaps[gap].Size()
+	step := expandStep
+	if all {
+		step = size
+	}
+	rv := m.reveals[gap]
+	if gap == len(m.fd.Hunks) {
+		// Below the last hunk: reveal downwards.
+		rv.top = min(rv.top+step, size)
+	} else {
+		// Above a hunk: reveal upwards from the hunk, since the code just
+		// above a change is the context you usually want.
+		rv.bottom = min(rv.bottom+step, size)
+	}
+	m.reveals[gap] = rv
+	m.buildRows()
+	m.clampCursor()
+}
+
+// expandAtCursor expands the expander under the cursor, or the gap directly
+// above the hunk the cursor is in.
+func (m *Model) expandAtCursor(all bool) {
+	if m.cursor >= len(m.rows) {
+		return
+	}
+	r := m.rows[m.cursor]
+	switch {
+	case r.kind == expanderRow:
+		m.expand(r.gap, all)
+	case r.hunk >= 0:
+		m.expand(r.hunk, all)
+	}
+}
+
+// Diff pane dimensions.
+func (m *Model) bodyHeight() int {
+	return max(1, m.height-1-max(len(m.msgLines()), 1)) // minus header and status
+}
+func (m *Model) diffHeight() int { return max(1, m.bodyHeight()-1) }
+func (m *Model) leftWidth() int {
+	switch {
+	case m.fullscreen:
+		return 0
+	case m.width < 60:
+		return m.width / 3
+	}
+	return min(max(m.width*30/100, 24), 50)
+}
+
+func (m *Model) clampCursor() {
+	m.cursor = min(max(m.cursor, 0), max(len(m.rows)-1, 0))
+	h := m.diffHeight()
+	if m.cursor < m.offset {
+		m.offset = m.cursor
+	}
+	if m.cursor >= m.offset+h {
+		m.offset = m.cursor - h + 1
+	}
+	m.offset = min(max(m.offset, 0), max(len(m.rows)-h, 0))
+}
+
+func (m *Model) moveCursor(d int) {
+	m.cursor += d
+	m.clampCursor()
+}
+
+func (m *Model) scrollDiff(d int) {
+	h := m.diffHeight()
+	m.offset = min(max(m.offset+d, 0), max(len(m.rows)-h, 0))
+	m.cursor = min(max(m.cursor, m.offset), m.offset+h-1)
+	m.cursor = min(m.cursor, max(len(m.rows)-1, 0))
+}
+
+func (m *Model) jumpHunk(forward bool) {
+	starts := m.hunkStarts()
+	if forward {
+		for _, s := range starts {
+			if s > m.cursor {
+				m.cursor = s
+				break
+			}
+		}
+	} else {
+		for i := len(starts) - 1; i >= 0; i-- {
+			if starts[i] < m.cursor {
+				m.cursor = starts[i]
+				break
+			}
+		}
+	}
+	// Show a little context above the change.
+	if m.cursor-3 < m.offset {
+		m.offset = max(0, m.cursor-3)
+	}
+	m.clampCursor()
+}
+
+func (m *Model) selectEntry(i int) {
+	if i < 0 || i >= len(m.files) || i == m.sel {
+		return
+	}
+	m.sel = i
+	m.ensureListVisible()
+	m.loadDiff()
+}
+
+func (m *Model) itemIndexOf(entry int) int {
+	for i, it := range m.items {
+		if it.entry == entry {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m *Model) ensureListVisible() {
+	h := m.bodyHeight()
+	idx := m.itemIndexOf(m.sel)
+	// Keep the heading in view when selecting the first file.
+	top := idx
+	if idx > 0 && m.items[idx-1].entry < 0 {
+		top = idx - 1
+	}
+	if top < m.listOffset {
+		m.listOffset = top
+	}
+	if idx >= m.listOffset+h {
+		m.listOffset = idx - h + 1
+	}
+	m.listOffset = min(max(m.listOffset, 0), max(len(m.items)-h, 0))
+}
+
+// --- actions ---
+
+// toggleFile stages the whole selected file, or unstages it if it's already
+// fully staged. A partly staged file gets fully staged, as in GitHub Desktop.
+func (m *Model) toggleFile() {
+	f := m.current()
+	if f == nil {
+		return
+	}
+	var err error
+	if f.State() == git.FullyStaged {
+		err = m.repo.UnstageFile(*f)
+	} else {
+		err = m.repo.StageFile(*f)
+	}
+	if err != nil {
+		m.setErr(err)
+	}
+	m.refresh()
+}
+
+func isChange(r row) bool {
+	return r.kind == codeRow && r.hunk >= 0 && (r.line.Kind == diff.Added || r.line.Kind == diff.Removed)
+}
+
+// nearestChangeRow returns the first +/- row at or after i, or failing that
+// the last one before it.
+func (m *Model) nearestChangeRow(i int) int {
+	for k := max(i, 0); k < len(m.rows); k++ {
+		if isChange(m.rows[k]) {
+			return k
+		}
+	}
+	for k := min(i, len(m.rows)-1); k >= 0; k-- {
+		if isChange(m.rows[k]) {
+			return k
+		}
+	}
+	return i
+}
+
+// canStagePartially reports whether single changes or lines of the current
+// file can be staged, setting an explanation when they can't.
+func (m *Model) canStagePartially() bool {
+	f := m.current()
+	if f == nil || m.fd == nil {
+		return false
+	}
+	if m.fd.Binary || m.fd.Deleted || m.fd.Renamed || m.sfd.Renamed {
+		m.setErrText("Binary, deleted and renamed files can only be staged as a whole: press s in the file list.")
+		return false
+	}
+	return true
+}
+
+// inDrag reports whether row i is a +/- line inside the current drag.
+func (m *Model) inDrag(i int) bool {
+	lo, hi := min(m.dragFrom, m.dragTo), max(m.dragFrom, m.dragTo)
+	return m.dragging && i >= lo && i <= hi && isChange(m.rows[i])
+}
+
+// toggleRange toggles the +/- lines between rows from and to. The line the
+// drag started on decides the direction: if it was unstaged, the whole range
+// gets staged, and vice versa.
+func (m *Model) toggleRange(from, to int) {
+	if from < 0 || from >= len(m.rows) || !isChange(m.rows[from]) {
+		return
+	}
+	if !m.canStagePartially() {
+		return
+	}
+	stage := !m.rows[from].staged
+	var rows []int
+	for i := min(from, to); i <= max(from, to) && i < len(m.rows); i++ {
+		if isChange(m.rows[i]) && m.rows[i].staged != stage {
+			rows = append(rows, i)
+		}
+	}
+	if len(rows) > 0 {
+		m.cursor = to
+		m.setLinesStaged(rows, stage)
+	}
+}
+
+// toggleLine stages the +/- line at row i, or unstages it if it's staged.
+func (m *Model) toggleLine(i int) {
+	if i < 0 || i >= len(m.rows) {
+		return
+	}
+	if !isChange(m.rows[i]) {
+		m.setErrText("Move onto an added (+) or removed (-) line to stage it.")
+		return
+	}
+	if !m.canStagePartially() {
+		return
+	}
+	m.cursor = i
+	m.setLinesStaged([]int{i}, !m.rows[i].staged)
+}
+
+var errLocate = errors.New("couldn't match this line up with git's index. Press r to refresh and try again")
+
+// setLinesStaged stages (or unstages) the given rows of the full diff. Each
+// row is found in the unstaged diff (to stage) or the staged diff (to
+// unstage), and one patch with just those lines is applied to the index.
+func (m *Model) setLinesStaged(rows []int, stage bool) {
+	f := m.current()
+	if f == nil {
+		return
+	}
+	if stage && f.Untracked {
+		// Give the index an empty version of the file first; after that its
+		// lines stage like any other change. The diff's layout is unchanged,
+		// so the row indexes stay valid.
+		if err := m.repo.StageEmpty(*f); err != nil {
+			m.setErr(err)
+			return
+		}
+		m.refresh()
+		if f = m.current(); f == nil {
+			return
+		}
+	}
+
+	src := m.sfd // unstage: reverse-apply lines of last commit -> index
+	if stage {
+		src = m.ufd // stage: apply lines of index -> working tree
+	}
+	sel := map[int]map[int]bool{}
+	for _, ri := range rows {
+		l := m.rows[ri].line
+		kind, num := l.Kind, l.New
+		if kind == diff.Removed {
+			num = l.Old
+		}
+		// Translate to the numbering src uses: removed lines are numbered by
+		// the index when staging, added lines by the index when unstaging.
+		var ok bool
+		switch {
+		case stage && kind == diff.Removed:
+			num, ok = m.sfd.OldToNew(num)
+		case !stage && kind == diff.Added:
+			num, ok = m.ufd.NewToOld(num)
+		default:
+			ok = true
+		}
+		h, j, found := src.Find(kind, num)
+		if !ok || !found {
+			m.setErr(errLocate)
+			return
+		}
+		if sel[h] == nil {
+			sel[h] = map[int]bool{}
+		}
+		sel[h][j] = true
+	}
+	patch, err := src.Patch(sel, !stage)
+	if err != nil {
+		m.setErr(err)
+		return
+	}
+	if err := m.repo.ApplyToIndex(patch, !stage); err != nil {
+		m.setErr(err)
+	}
+	if !stage && f.X == 'A' && m.repo.IsEmptyInIndex(f.Path) && len(m.newLines) > 0 {
+		// Every line of a new file has been unstaged: drop the empty
+		// placeholder so the file is simply untracked again.
+		if err := m.repo.UnstageFile(*f); err != nil {
+			m.setErr(err)
+		}
+	}
+	m.refresh()
+}
+
+func (m *Model) startCommit() tea.Cmd {
+	if m.stagedCount() == 0 {
+		m.setErrText("Nothing staged. Press s to stage a file (in the list) or a line (in the diff).")
+		return nil
+	}
+	m.committing = true
+	m.commitErr = ""
+	return m.focusCommitField(summaryField)
+}
+
+// canCommit reports whether the commit button is enabled: a summary is
+// required.
+func (m *Model) canCommit() bool {
+	return strings.TrimSpace(m.title.Value()) != ""
+}
+
+// hasDraft reports whether a commit message has been typed but not committed.
+func (m *Model) hasDraft() bool {
+	return strings.TrimSpace(m.title.Value()) != "" || strings.TrimSpace(m.body.Value()) != ""
+}
+
+func (m *Model) doCommit() {
+	title := strings.TrimSpace(m.title.Value())
+	if title == "" {
+		m.commitErr = "A summary is required."
+		return
+	}
+	hash, err := m.repo.Commit(title, m.body.Value())
+	if err != nil {
+		m.commitErr = err.Error()
+		return
+	}
+	m.committing = false
+	m.title.Reset()
+	m.body.Reset()
+	m.setMsg("Committed " + hash + " " + title)
+	m.refresh()
+}
+
+// stagedLines counts staged and total +/- lines in the current diff.
+func (m *Model) stagedLines() (staged, total int) {
+	for _, r := range m.rows {
+		if isChange(r) {
+			total++
+			if r.staged {
+				staged++
+			}
+		}
+	}
+	return staged, total
+}

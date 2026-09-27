@@ -1,0 +1,469 @@
+package ui
+
+import (
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
+
+	"github.com/paulsturgess/gitcue/internal/diff"
+	"github.com/paulsturgess/gitcue/internal/git"
+)
+
+func (m *Model) View() string {
+	if m.width == 0 || m.height == 0 {
+		return ""
+	}
+	lw := m.leftWidth()
+	dw := m.width
+	bh := m.bodyHeight()
+	if !m.fullscreen {
+		dw -= lw + 1
+	}
+
+	var right []string
+	if m.committing {
+		right = m.viewCommit(dw, bh)
+	} else {
+		right = m.viewDiff(dw, bh)
+	}
+
+	lines := make([]string, 0, m.height)
+	lines = append(lines, m.viewHeader())
+	if m.fullscreen {
+		lines = append(lines, right...)
+	} else {
+		left := m.viewFiles(lw, bh)
+		sep := sepStyle.Render("│")
+		for i := 0; i < bh; i++ {
+			lines = append(lines, left[i]+sep+right[i])
+		}
+	}
+	lines = append(lines, m.viewStatus())
+	return strings.Join(lines, "\n")
+}
+
+// fit truncates or pads a (possibly styled) string to exactly w cells,
+// painting any padding with st so no cell is left unstyled.
+func fit(s string, w int, st lipgloss.Style) string {
+	if w <= 0 {
+		return ""
+	}
+	s = ansi.Truncate(s, w, "")
+	if pad := w - ansi.StringWidth(s); pad > 0 {
+		s += st.Render(strings.Repeat(" ", pad))
+	}
+	return s
+}
+
+// fill pads lines out to h rows of width w.
+func fill(lines []string, w, h int) []string {
+	blank := base.Render(strings.Repeat(" ", max(w, 0)))
+	for len(lines) < h {
+		lines = append(lines, blank)
+	}
+	return lines[:h]
+}
+
+func (m *Model) viewHeader() string {
+	s := appNameSt.Render(" gitcue ") +
+		bar.Foreground(muted).Render(" "+filepath.Base(m.repo.Root)+"  on ") +
+		branchSt.Render(m.branch)
+	return fit(s, m.width, bar)
+}
+
+func (m *Model) viewStatus() string {
+	if m.confirmQuit {
+		warn := bar.Foreground(yellow).Bold(true)
+		s := warn.Render(" You have an unfinished commit message. Quit anyway?  ") +
+			bar.Bold(true).Render("y") + bar.Foreground(muted).Render(" quit · ") +
+			bar.Bold(true).Render("c") + bar.Foreground(muted).Render(" back to message · ") +
+			bar.Bold(true).Render("n") + bar.Foreground(muted).Render(" stay")
+		return fit(s, m.width, bar)
+	}
+	if lines := m.msgLines(); len(lines) > 0 {
+		style := okStyle
+		if m.msgErr {
+			style = errStyle
+		}
+		for i, l := range lines {
+			lines[i] = fit(style.Render(" "+l), m.width, bar)
+		}
+		return strings.Join(lines, "\n")
+	}
+	var keys [][2]string
+	switch {
+	case m.committing:
+		keys = [][2]string{{"tab", "next field"}, {"enter", "commit (on the button)"}, {"esc", "cancel"}}
+	case m.focus == diffPane:
+		screen := [2]string{"f", "full screen"}
+		if m.fullscreen {
+			screen = [2]string{"f/esc", "exit full screen"}
+		}
+		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"s", "toggle line"},
+			{"e/E", "expand"}, screen, {"[ ]", "prev/next file"}, {"c", "commit"}, {"q", "quit"}}
+	default:
+		keys = [][2]string{{"↑↓", "select"}, {"s", "toggle file"}, {"enter", "view diff"}, {"f", "full screen"},
+			{"c", "commit"}, {"r", "refresh"}, {"q", "quit"}}
+	}
+	var b strings.Builder
+	b.WriteString(bar.Render(" "))
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteString(bar.Foreground(faint).Render(" · "))
+		}
+		b.WriteString(bar.Bold(true).Render(k[0]) + bar.Foreground(muted).Render(" "+k[1]))
+	}
+	return fit(b.String(), m.width, bar)
+}
+
+func (m *Model) viewFiles(w, h int) []string {
+	var lines []string
+	if len(m.items) == 0 {
+		lines = append(lines, fit(dimStyle.Render(" No changes"), w, base))
+	}
+	end := min(m.listOffset+h, len(m.items))
+	for _, it := range m.items[m.listOffset:end] {
+		if it.entry < 0 {
+			heading := fmt.Sprintf("  %d", len(m.files))
+			if n := m.stagedCount(); n > 0 {
+				heading += fmt.Sprintf(" · %d staged", n)
+			}
+			lines = append(lines, fit(sectionSt.Render(" "+strings.ToUpper(it.heading))+dimStyle.Render(heading), w, base))
+			continue
+		}
+		f := m.files[it.entry]
+		code := f.X
+		if f.Untracked || code == '.' {
+			code = f.Y
+		}
+		rowSt, marker := base, " "
+		if it.entry == m.sel {
+			rowSt = base.Background(selDimBg)
+			if m.focus == filesPane {
+				rowSt, marker = base.Background(selBg), "▌"
+			}
+		}
+		check := rowSt.Foreground(faint).Render("·")
+		switch f.State() {
+		case git.FullyStaged:
+			check = rowSt.Foreground(green).Bold(true).Render("✓")
+		case git.PartlyStaged:
+			check = rowSt.Foreground(yellow).Bold(true).Render("~")
+		}
+		line := rowSt.Foreground(accent).Render(marker) + rowSt.Render(" ") + check + rowSt.Render(" ") +
+			rowSt.Foreground(statusColors[code]).Bold(true).Render(string(code)) +
+			rowSt.Render(" "+shortenPath(f.Path, w-7))
+		lines = append(lines, fit(line, w, rowSt))
+	}
+	return fill(lines, w, h)
+}
+
+// shortenPath trims a path from the left so the file name stays visible.
+func shortenPath(p string, w int) string {
+	if w <= 1 || ansi.StringWidth(p) <= w {
+		return p
+	}
+	r := []rune(p)
+	for len(r) > 0 && ansi.StringWidth(string(r)) > w-1 {
+		r = r[1:]
+	}
+	return "…" + string(r)
+}
+
+func (m *Model) viewDiff(w, h int) []string {
+	lines := []string{m.diffTitle(w)}
+	numW := m.numberWidth()
+	end := min(m.offset+h-1, len(m.rows))
+	curHunk := -1
+	if m.focus == diffPane && m.cursor < len(m.rows) {
+		curHunk = m.rows[m.cursor].hunk
+	}
+	for i := m.offset; i < end; i++ {
+		highlight := (i == m.cursor && m.focus == diffPane) || m.inDrag(i)
+		lines = append(lines, m.renderRow(m.rows[i], w, numW, highlight, curHunk))
+	}
+	return fill(lines, w, h)
+}
+
+func (m *Model) diffTitle(w int) string {
+	e := m.current()
+	if e == nil {
+		return fit("", w, bar)
+	}
+	state := "not staged"
+	switch e.State() {
+	case git.FullyStaged:
+		state = "staged"
+	case git.PartlyStaged:
+		state = "partly staged"
+	}
+	if staged, total := m.stagedLines(); e.State() == git.PartlyStaged && total > 0 {
+		state = fmt.Sprintf("%d of %d lines staged", staged, total)
+	}
+	t := ""
+	if m.fullscreen { // the file list is hidden, so show where we are in it
+		t = bar.Foreground(muted).Render(fmt.Sprintf(" %d/%d", m.sel+1, len(m.files)))
+	}
+	t += bar.Bold(true).Render(" " + e.Path)
+	if e.OrigPath != "" {
+		t += bar.Foreground(muted).Render(" ← " + e.OrigPath)
+	}
+	if e.Untracked {
+		t += bar.Foreground(muted).Render("  new file")
+	}
+	t += bar.Foreground(muted).Render("  " + state)
+	if m.fd != nil {
+		var adds, dels int
+		for _, h := range m.fd.Hunks {
+			for _, l := range h.Lines {
+				switch l.Kind {
+				case diff.Added:
+					adds++
+				case diff.Removed:
+					dels++
+				}
+			}
+		}
+		t += bar.Foreground(green).Render(fmt.Sprintf("  +%d", adds)) + bar.Foreground(red).Render(fmt.Sprintf(" -%d", dels))
+	}
+	return fit(t, w, bar)
+}
+
+func (m *Model) numberWidth() int {
+	hi := len(m.newLines)
+	for _, r := range m.rows {
+		hi = max(hi, r.line.Old, r.line.New)
+	}
+	return max(len(strconv.Itoa(hi)), 3)
+}
+
+func (m *Model) renderRow(r row, w, numW int, isCursor bool, curHunk int) string {
+	gutterW := 1 + numW + 2 + numW + 1 // " old  new "
+	switch r.kind {
+	case infoRow:
+		return fit(dimStyle.Render("  "+r.text), w, base)
+	case expanderRow:
+		numSt := lipgloss.NewStyle().Background(expNumBg).Foreground(expFg)
+		if isCursor {
+			numSt = numSt.Background(cursorBg).Foreground(white)
+		}
+		icon := "↕"
+		if m.fd != nil && r.gap == len(m.fd.Hunks) {
+			icon = "↓"
+		} else if r.gap == 0 {
+			icon = "↑"
+		}
+		gutter := numSt.Render(fit(strings.Repeat(" ", (gutterW+1)/2)+icon, gutterW+1, numSt))
+		expSt := lipgloss.NewStyle().Background(expBg).Foreground(expFg)
+		label := fmt.Sprintf("  %d unchanged line%s", r.hidden, plural(r.hidden))
+		if m.fd != nil && r.gap < len(m.fd.Hunks) && m.fd.Hunks[r.gap].Section != "" {
+			label += expSt.Foreground(muted).Render("   " + m.fd.Hunks[r.gap].Section)
+		}
+		if isCursor {
+			label += expSt.Foreground(muted).Render("   e: show 20 · E: show all")
+		}
+		return gutter + fit(expSt.Render(label), w-gutterW-1, expSt)
+	}
+
+	l := r.line
+	num := func(n int) string {
+		if n == 0 {
+			return strings.Repeat(" ", numW)
+		}
+		return fmt.Sprintf("%*d", numW, n)
+	}
+	gutter := " " + num(l.Old) + "  " + num(l.New) + " "
+	sign := " "
+	numSt := base.Foreground(faint)
+	codeSt := base
+	signSt := base
+	switch l.Kind {
+	case diff.Added:
+		sign = "+"
+		numSt = lipgloss.NewStyle().Background(addNumBg).Foreground(white)
+		codeSt = base.Background(addBg)
+		signSt = codeSt.Foreground(green)
+		if !r.staged {
+			numSt = lipgloss.NewStyle().Background(offNumBg).Foreground(muted)
+			codeSt = base.Background(addOffBg).Foreground(offFg)
+			signSt = codeSt.Foreground(green)
+		}
+	case diff.Removed:
+		sign = "-"
+		numSt = lipgloss.NewStyle().Background(delNumBg).Foreground(white)
+		codeSt = base.Background(delBg)
+		signSt = codeSt.Foreground(red)
+		if !r.staged {
+			numSt = lipgloss.NewStyle().Background(offNumBg).Foreground(muted)
+			codeSt = base.Background(delOffBg).Foreground(offFg)
+			signSt = codeSt.Foreground(red)
+		}
+	case diff.NoNewline:
+		return numSt.Render(" "+gutter) + fit(dimStyle.Render("  ⏎ "+l.Text), w-gutterW-1, base)
+	}
+	if isCursor {
+		numSt = numSt.Background(cursorBg).Foreground(white).Bold(true)
+	}
+	marker := numSt.Render(" ")
+	if r.hunk >= 0 && r.hunk == curHunk {
+		marker = numSt.Foreground(accent).Render("▌")
+		if isCursor {
+			marker = numSt.Foreground(white).Render("▌")
+		}
+	}
+	code := signSt.Render(" "+sign+" ") + codeSt.Render(cleanText(l.Text))
+	return marker + numSt.Render(gutter) + fit(code, w-gutterW-1, codeSt)
+}
+
+// cleanText makes a source line safe to draw: tabs become spaces, and
+// carriage returns and other control characters are dropped.
+func cleanText(s string) string {
+	var b strings.Builder
+	col := 0
+	for _, r := range s {
+		switch {
+		case r == '\t':
+			n := 4 - col%4
+			b.WriteString(strings.Repeat(" ", n))
+			col += n
+		case r < 0x20 || r == 0x7f:
+		default:
+			b.WriteRune(r)
+			col++
+		}
+	}
+	return b.String()
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+func (m *Model) viewCommit(w, h int) []string {
+	var errLines []string
+	if m.commitErr != "" {
+		errLines = strings.Split(m.commitErr, "\n")
+	}
+	iw := max(w-6, 10)
+	m.title.Width = iw - 3 // the input draws one extra cell for the cursor
+	m.body.SetWidth(iw - 2)
+	// Leave room for everything else in the form, including any error.
+	m.body.SetHeight(max(h-16-len(errLines), 3))
+
+	box := base.Border(lipgloss.RoundedBorder()).BorderForeground(boxBorder).BorderBackground(bg).Padding(0, 1).Width(iw)
+	titleBox, bodyBox := box, box
+	switch m.commitField {
+	case summaryField:
+		titleBox = box.BorderForeground(accent)
+	case descriptionField:
+		bodyBox = box.BorderForeground(accent)
+	}
+
+	lines := []string{
+		fit("", w, base),
+		fit(base.Bold(true).Render("  Commit")+dimStyle.Render(fmt.Sprintf(" %d staged file%s to ", m.stagedCount(), plural(m.stagedCount())))+branchSt.Render(m.branch), w, base),
+		fit("", w, base),
+	}
+	add := func(block string) {
+		for _, l := range strings.Split(block, "\n") {
+			lines = append(lines, fit(base.Render("  ")+l, w, base))
+		}
+	}
+	add(dimStyle.Render("Summary"))
+	add(titleBox.Render(paint(m.title.View(), iw-2)))
+	add(dimStyle.Render("Description"))
+	add(bodyBox.Render(paint(m.body.View(), iw-2)))
+	lines = append(lines, fit("", w, base))
+
+	// The button: three lines tall, right-aligned with the boxes above, and
+	// greyed out until there's a summary.
+	button := lipgloss.NewStyle().Background(selDimBg).Foreground(fg)
+	switch {
+	case !m.canCommit():
+		button = lipgloss.NewStyle().Background(selDimBg).Foreground(faint)
+	case m.commitField == commitButton:
+		button = lipgloss.NewStyle().Background(cursorBg).Foreground(white).Bold(true)
+	}
+	left, bw := m.commitButtonX(w)
+	pad := strings.Repeat(" ", bw)
+	for _, l := range []string{pad, m.commitButtonLabel(), pad} {
+		lines = append(lines, fit(base.Render(strings.Repeat(" ", left))+button.Render(l), w, base))
+	}
+
+	if len(errLines) > 0 {
+		lines = append(lines, fit("", w, base))
+		for _, l := range errLines {
+			lines = append(lines, fit(base.Foreground(errFg).Render("  "+l), w, base))
+		}
+	}
+	return fill(lines, w, h)
+}
+
+func (m *Model) commitButtonLabel() string {
+	return "  Commit to " + m.branch + "  "
+}
+
+// commitButtonLine is the line index within the commit form of the button's
+// top: after the description box (its text plus two borders) and a blank
+// line. The button is three lines tall.
+func (m *Model) commitButtonLine() int {
+	return commitBodyTop + m.body.Height() + 3
+}
+
+// commitButtonX returns the button's left offset and width within a commit
+// form of width w, lining its right edge up with the boxes' right edge.
+func (m *Model) commitButtonX(w int) (left, width int) {
+	width = ansi.StringWidth(m.commitButtonLabel())
+	boxRight := 2 + max(w-6, 10) + 2 // indent + box (content + padding) + borders
+	return max(boxRight-width, 2), width
+}
+
+// gutterWidth is the width of the hunk marker plus the two line-number columns.
+func (m *Model) gutterWidth() int {
+	numW := m.numberWidth()
+	return 1 + 1 + numW + 2 + numW + 1
+}
+
+// msgLines is the status message wrapped to the screen width, so long errors
+// (git's are often several lines) can be read in full. It's capped at a
+// third of the screen.
+func (m *Model) msgLines() []string {
+	if m.msg == "" {
+		return nil
+	}
+	w := max(m.width-2, 10)
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(m.msg), "\n") {
+		if l = strings.TrimRight(cleanText(l), " "); l == "" {
+			continue
+		}
+		lines = append(lines, strings.Split(ansi.Wrap(l, w, "/-"), "\n")...)
+	}
+	if limit := max(m.height/3, 1); len(lines) > limit {
+		lines = lines[:limit]
+		lines[limit-1] = ansi.Truncate(lines[limit-1], w-1, "") + "…"
+	}
+	return lines
+}
+
+// paint makes every cell of an input's view use the theme background. The
+// inputs reset colours after their text and pad with unstyled spaces, which
+// would show the terminal's own background, so the background is re-applied
+// after every reset and the line padded to width w.
+func paint(view string, w int) string {
+	bgSeq := termenv.CSI + lipgloss.ColorProfile().Color(string(bg)).Sequence(true) + "m"
+	lines := strings.Split(view, "\n")
+	for i, l := range lines {
+		l = strings.NewReplacer("\x1b[0m", "\x1b[0m"+bgSeq, "\x1b[m", "\x1b[m"+bgSeq, "\x1b[49m", bgSeq).Replace(l)
+		lines[i] = fit(bgSeq+l, w, base)
+	}
+	return strings.Join(lines, "\n")
+}

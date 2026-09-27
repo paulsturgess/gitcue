@@ -1,0 +1,305 @@
+package ui
+
+import (
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.clampCursor()
+		m.ensureListVisible()
+		return m, nil
+	case tea.FocusMsg:
+		if !m.committing {
+			m.refresh()
+		}
+		return m, nil
+	case tea.KeyMsg:
+		if m.committing {
+			return m.updateCommit(msg)
+		}
+		return m, m.handleKey(msg)
+	case tea.MouseMsg:
+		switch {
+		case m.committing:
+			return m, m.handleCommitMouse(tea.MouseEvent(msg))
+		case !m.confirmQuit:
+			m.handleMouse(tea.MouseEvent(msg))
+		}
+		return m, nil
+	}
+	if m.committing {
+		return m.forwardToInput(msg)
+	}
+	return m, nil
+}
+
+func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
+	m.msg = ""
+	if m.confirmQuit {
+		m.confirmQuit = false
+		switch msg.String() {
+		case "y", "ctrl+c":
+			return tea.Quit
+		case "c":
+			return m.startCommit()
+		}
+		return nil // n, esc or anything else: stay
+	}
+	inDiff := m.focus == diffPane
+	switch msg.String() {
+	case "ctrl+c":
+		return tea.Quit
+	case "q":
+		if m.hasDraft() {
+			// Probably an accident: the draft would be lost.
+			m.confirmQuit = true
+			return nil
+		}
+		return tea.Quit
+	case "f":
+		m.fullscreen = !m.fullscreen
+		m.focus = diffPane
+		m.clampCursor()
+	case "[", "]":
+		// Previous / next file, staying in the diff (and in full screen).
+		d := 1
+		if msg.String() == "[" {
+			d = -1
+		}
+		if len(m.files) > 0 {
+			m.selectEntry(min(max(m.sel+d, 0), len(m.files)-1))
+		}
+		m.focus = diffPane
+	case "tab", "shift+tab":
+		if inDiff {
+			m.focus = filesPane
+			m.fullscreen = false
+		} else {
+			m.focus = diffPane
+		}
+	case "enter", "right", "l":
+		m.focus = diffPane
+	case "esc", "left", "h":
+		m.focus = filesPane
+		m.fullscreen = false
+	case "r":
+		m.refresh()
+		m.setMsg("Refreshed.")
+	case "c":
+		return m.startCommit()
+	case "s":
+		if inDiff {
+			m.toggleLine(m.cursor)
+		} else {
+			m.toggleFile()
+		}
+	case "e", "E":
+		m.focus = diffPane
+		m.expandAtCursor(msg.String() == "E")
+	case "n":
+		m.focus = diffPane
+		m.jumpHunk(true)
+	case "p", "N":
+		m.focus = diffPane
+		m.jumpHunk(false)
+	case "up", "k":
+		m.move(-1)
+	case "down", "j":
+		m.move(1)
+	case "pgup", "ctrl+u":
+		m.move(-m.diffHeight() / 2)
+	case "pgdown", "ctrl+d":
+		m.move(m.diffHeight() / 2)
+	case "home", "g":
+		m.move(-1 << 30)
+	case "end", "G":
+		m.move(1 << 30)
+	}
+	return nil
+}
+
+func (m *Model) move(d int) {
+	if m.focus == diffPane {
+		m.moveCursor(d)
+		return
+	}
+	if len(m.files) > 0 {
+		m.selectEntry(min(max(m.sel+d, 0), len(m.files)-1))
+	}
+}
+
+func (m *Model) handleMouse(ev tea.MouseEvent) {
+	lw := m.leftWidth()
+	inFiles := ev.X < lw
+	body := ev.Y - 1 // first body line is y=1, below the header
+	switch {
+	case ev.Button == tea.MouseButtonWheelUp || ev.Button == tea.MouseButtonWheelDown:
+		d := 3
+		if ev.Button == tea.MouseButtonWheelUp {
+			d = -3
+		}
+		if inFiles {
+			h := m.bodyHeight()
+			m.listOffset = min(max(m.listOffset+d, 0), max(len(m.items)-h, 0))
+		} else {
+			m.scrollDiff(d)
+		}
+	case m.dragging && ev.Action == tea.MouseActionMotion:
+		m.dragTo = m.dragRow(body)
+		m.cursor = m.dragTo
+		m.clampCursor()
+	case m.dragging && ev.Action == tea.MouseActionRelease:
+		m.dragging = false
+		m.toggleRange(m.dragFrom, m.dragRow(body))
+	case ev.Button == tea.MouseButtonLeft && ev.Action == tea.MouseActionPress:
+		m.dragging = false
+		if body < 0 || body >= m.bodyHeight() {
+			return
+		}
+		if inFiles {
+			i := m.listOffset + body
+			if i < len(m.items) && m.items[i].entry >= 0 {
+				m.focus = filesPane
+				m.selectEntry(m.items[i].entry)
+			}
+			return
+		}
+		if (!m.fullscreen && ev.X == lw) || body == 0 { // divider or diff title line
+			return
+		}
+		i := m.offset + body - 1
+		if i >= len(m.rows) {
+			return
+		}
+		m.focus = diffPane
+		m.cursor = i
+		x0 := 0 // x where the diff pane starts
+		if !m.fullscreen {
+			x0 = lw + 1
+		}
+		switch {
+		case m.rows[i].kind == expanderRow:
+			m.expand(m.rows[i].gap, false)
+		case isChange(m.rows[i]) && ev.X-x0 < m.gutterWidth():
+			// Pressing a changed line's number starts a selection; releasing
+			// toggles every line dragged over (or just this one for a click),
+			// like GitHub Desktop.
+			m.dragging, m.dragFrom, m.dragTo = true, i, i
+		}
+		m.clampCursor()
+	}
+}
+
+func (m *Model) updateCommit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "esc":
+		m.committing = false
+		m.title.Blur()
+		m.body.Blur()
+		return m, nil
+	case "tab", "shift+tab":
+		step := commitField(1)
+		if msg.String() == "shift+tab" {
+			step = 2
+		}
+		next := (m.commitField + step) % 3
+		if next == commitButton && !m.canCommit() {
+			next = (next + step) % 3 // the button is disabled: skip it
+		}
+		return m, m.focusCommitField(next)
+	case "enter":
+		switch m.commitField {
+		case summaryField:
+			return m, m.focusCommitField(descriptionField)
+		case commitButton:
+			if m.canCommit() {
+				m.doCommit()
+			}
+			return m, nil
+		}
+	}
+	return m.forwardToInput(msg)
+}
+
+// focusCommitField moves focus within the commit form.
+func (m *Model) focusCommitField(f commitField) tea.Cmd {
+	m.commitField = f
+	m.title.Blur()
+	m.body.Blur()
+	switch f {
+	case summaryField:
+		return m.title.Focus()
+	case descriptionField:
+		return m.body.Focus()
+	}
+	return nil
+}
+
+func (m *Model) forwardToInput(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch m.commitField {
+	case summaryField:
+		m.title, cmd = m.title.Update(msg)
+	case descriptionField:
+		m.body, cmd = m.body.Update(msg)
+	}
+	return m, cmd
+}
+
+// dragRow is the diff row under body line y during a drag, clamped to the
+// rows on screen when the pointer leaves the pane.
+func (m *Model) dragRow(body int) int {
+	i := m.offset + body - 1 // body line 0 is the diff title
+	last := min(m.offset+m.diffHeight(), len(m.rows)) - 1
+	return min(max(i, m.offset), last)
+}
+
+// Where the commit form's boxes sit, as line indexes within the form (which
+// starts on screen line 1, below the header). Must match viewCommit.
+const (
+	commitTitleTop = 4 // Summary box: top border, text, bottom border
+	commitBodyTop  = 8 // Description box starts here
+)
+
+// handleCommitMouse lets a click focus the summary or description box.
+func (m *Model) handleCommitMouse(ev tea.MouseEvent) tea.Cmd {
+	if ev.Button != tea.MouseButtonLeft || ev.Action != tea.MouseActionPress {
+		return nil
+	}
+	x0 := 0 // x where the form's pane starts
+	if !m.fullscreen {
+		x0 = m.leftWidth() + 1
+	}
+	if ev.X < x0 {
+		return nil
+	}
+	line := ev.Y - 1
+	switch {
+	case line >= commitTitleTop && line <= commitTitleTop+2:
+		cmd := m.focusCommitField(summaryField)
+		m.title.SetCursor(ev.X - (x0 + 4)) // indent, border, padding
+		return cmd
+	case line >= commitBodyTop && line <= commitBodyTop+m.body.Height()+1:
+		return m.focusCommitField(descriptionField)
+	case line >= m.commitButtonLine() && line <= m.commitButtonLine()+2 && m.onCommitButtonX(ev.X-x0) && m.canCommit():
+		m.focusCommitField(commitButton)
+		m.doCommit()
+	}
+	return nil
+}
+
+// onCommitButtonX reports whether x (relative to the form's pane) is over
+// the commit button.
+func (m *Model) onCommitButtonX(x int) bool {
+	w := m.width
+	if !m.fullscreen {
+		w -= m.leftWidth() + 1
+	}
+	left, width := m.commitButtonX(w)
+	return x >= left && x < left+width
+}

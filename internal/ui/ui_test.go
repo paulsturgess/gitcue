@@ -1,0 +1,507 @@
+package ui
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/paulsturgess/gitcue/internal/diff"
+	"github.com/paulsturgess/gitcue/internal/git"
+)
+
+// setup makes a repo with an 80-line a.txt, then edits it in three places:
+// "EXTRA" inserted after line 10, line 40 replaced by "CHANGED", and line 60
+// deleted. Each edit is far enough from the others to be its own change.
+func setup(t *testing.T) (*Model, string) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
+		t.Setenv(k, "Test")
+	}
+	for _, k := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(k, "test@example.com")
+	}
+	dir := t.TempDir()
+	var lines []string
+	for i := 1; i <= 80; i++ {
+		lines = append(lines, "line "+strings.Repeat("x", i%7)+" "+string(rune('a'+i%26)))
+	}
+	write := func(ls []string) {
+		os.WriteFile(filepath.Join(dir, "a.txt"), []byte(strings.Join(ls, "\n")+"\n"), 0o644)
+	}
+	write(lines)
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-qm", "init"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	var edited []string
+	for i, l := range lines {
+		switch i + 1 {
+		case 40:
+			edited = append(edited, "CHANGED")
+		case 60:
+			// deleted
+		default:
+			edited = append(edited, l)
+		}
+		if i+1 == 10 {
+			edited = append(edited, "EXTRA")
+		}
+	}
+	write(edited)
+
+	repo, err := git.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(repo)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 60})
+	return m, dir
+}
+
+func click(m *Model, x, y int) {
+	drag(m, x, y, y)
+}
+
+// drag presses at (x, fromY), moves to toY, and releases there.
+func drag(m *Model, x, fromY, toY int) {
+	m.Update(tea.MouseMsg{X: x, Y: fromY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	step := 1
+	if toY < fromY {
+		step = -1
+	}
+	for y := fromY; y != toY; y += step {
+		m.Update(tea.MouseMsg{X: x, Y: y + step, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion})
+	}
+	m.Update(tea.MouseMsg{X: x, Y: toY, Button: tea.MouseButtonNone, Action: tea.MouseActionRelease})
+}
+
+func key(m *Model, s string) {
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)})
+}
+
+func cached(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "diff", "--cached").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// rowOf returns the diff row index of the +/- line whose text starts with text.
+func rowOf(t *testing.T, m *Model, kind diff.Kind, text string) int {
+	t.Helper()
+	for i, r := range m.rows {
+		if r.kind == codeRow && r.line.Kind == kind && strings.HasPrefix(r.line.Text, text) {
+			return i
+		}
+	}
+	t.Fatalf("no %v row %q", kind, text)
+	return -1
+}
+
+func TestClickExpander(t *testing.T) {
+	m, _ := setup(t)
+	if m.rows[0].kind != expanderRow || m.rows[0].hidden != 7 {
+		t.Fatalf("expected a 7-line expander above the first change, got %+v", m.rows[0])
+	}
+	// Row 0 of the diff sits below the header (y=0) and the diff title (y=1).
+	click(m, m.leftWidth()+20, 2)
+	if m.focus != diffPane || m.rows[0].kind == expanderRow {
+		t.Fatalf("click should reveal the 7 hidden lines, row 0 is %+v", m.rows[0])
+	}
+	if r := m.rows[0]; r.line.New != 1 || r.line.Old != 1 {
+		t.Fatalf("first revealed line numbered %d/%d, want 1/1", r.line.Old, r.line.New)
+	}
+}
+
+// Staging the first change shifts line numbers between the index and the
+// working tree; toggling later lines must still find the right ones.
+func TestToggleLinesAcrossShiftedNumbers(t *testing.T) {
+	m, dir := setup(t)
+	m.focus = diffPane
+	m.toggleLine(rowOf(t, m, diff.Added, "EXTRA"))
+	m.toggleLine(rowOf(t, m, diff.Removed, "line "+strings.Repeat("x", 60%7)+" "+string(rune('a'+60%26))))
+	m.toggleLine(rowOf(t, m, diff.Added, "CHANGED"))
+	s := cached(t, dir)
+	if !strings.Contains(s, "+EXTRA") || !strings.Contains(s, "+CHANGED") || strings.Count(s, "\n-line") != 1 {
+		t.Fatalf("expected EXTRA, CHANGED and the line-60 deletion staged, and the line-40 removal not:\n%s", s)
+	}
+
+	// Now unstage just CHANGED (its index line number is shifted by EXTRA).
+	m.toggleLine(rowOf(t, m, diff.Added, "CHANGED"))
+	s = cached(t, dir)
+	if strings.Contains(s, "CHANGED") || !strings.Contains(s, "+EXTRA") || strings.Count(s, "\n-line") != 1 {
+		t.Fatalf("unstaging CHANGED touched other lines:\n%s", s)
+	}
+	if m.rows[rowOf(t, m, diff.Added, "CHANGED")].staged {
+		t.Fatal("CHANGED should be marked unstaged")
+	}
+}
+
+func TestClickLineNumberToggles(t *testing.T) {
+	m, dir := setup(t)
+	i := rowOf(t, m, diff.Added, "CHANGED")
+	m.offset = 0
+	click(m, m.leftWidth()+3, 2+i)
+	if s := cached(t, dir); !strings.Contains(s, "+CHANGED") || strings.Contains(s, "\n-line") {
+		t.Fatalf("clicking the line number should stage just that line:\n%s", s)
+	}
+	click(m, m.leftWidth()+3, 2+i)
+	if s := cached(t, dir); s != "" {
+		t.Fatalf("clicking again should unstage it:\n%s", s)
+	}
+}
+
+func TestToggleFile(t *testing.T) {
+	m, dir := setup(t)
+	key(m, "s") // file list has focus
+	if m.current().State() != git.FullyStaged {
+		t.Fatal("s in the file list should stage the whole file")
+	}
+	key(m, "s")
+	if s := cached(t, dir); s != "" {
+		t.Fatalf("s again should unstage it:\n%s", s)
+	}
+}
+
+func TestFullscreen(t *testing.T) {
+	m, _ := setup(t)
+	key(m, "f")
+	if !m.fullscreen || m.leftWidth() != 0 {
+		t.Fatal("f should hide the file list")
+	}
+	// With no file list, a click on the diff lands on the expander row.
+	click(m, 20, 2)
+	if m.rows[0].kind == expanderRow {
+		t.Fatal("click in full screen should expand")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.fullscreen || m.focus != filesPane {
+		t.Fatal("esc should leave full screen and return to the file list")
+	}
+}
+
+func TestNextFileInFullscreen(t *testing.T) {
+	m, dir := setup(t)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644)
+	m.refresh()
+	key(m, "f")
+	key(m, "]")
+	if f := m.current(); f == nil || f.Path != "b.txt" || !m.fullscreen || m.focus != diffPane {
+		t.Fatalf("] should move to b.txt and stay in full screen, got %+v", f)
+	}
+	key(m, "]") // already on the last file
+	if m.current().Path != "b.txt" {
+		t.Fatal("] on the last file should stay put")
+	}
+	key(m, "[")
+	if m.current().Path != "a.txt" {
+		t.Fatal("[ should move back to a.txt")
+	}
+}
+
+func TestNewFileLines(t *testing.T) {
+	m, dir := setup(t)
+	os.WriteFile(filepath.Join(dir, "new.txt"), []byte("one\ntwo\nthree\n"), 0o644)
+	m.refresh()
+	key(m, "]") // new.txt sorts after a.txt
+	if f := m.current(); f == nil || f.Path != "new.txt" || !f.Untracked {
+		t.Fatalf("expected untracked new.txt selected, got %+v", f)
+	}
+	index := func() string {
+		out, err := exec.Command("git", "-C", dir, "show", ":new.txt").CombinedOutput()
+		if err != nil {
+			return "(not in index)"
+		}
+		return string(out)
+	}
+
+	m.toggleLine(rowOf(t, m, diff.Added, "two"))
+	if got := index(); got != "two\n" {
+		t.Fatalf("after staging line two, index has %q", got)
+	}
+	if m.current().State() != git.PartlyStaged || !m.rows[rowOf(t, m, diff.Added, "two")].staged ||
+		m.rows[rowOf(t, m, diff.Added, "one")].staged {
+		t.Fatal("only line two should show as staged")
+	}
+
+	m.toggleLine(rowOf(t, m, diff.Added, "one"))
+	if got := index(); got != "one\ntwo\n" {
+		t.Fatalf("after staging line one too, index has %q", got)
+	}
+
+	// Unstage both: with nothing left, the file should be untracked again.
+	m.toggleLine(rowOf(t, m, diff.Added, "two"))
+	if got := index(); got != "one\n" {
+		t.Fatalf("after unstaging line two, index has %q", got)
+	}
+	m.toggleLine(rowOf(t, m, diff.Added, "one"))
+	if got := index(); got != "(not in index)" || !m.current().Untracked {
+		t.Fatalf("unstaging every line should leave new.txt untracked, index has %q", got)
+	}
+	if s := cached(t, dir); s != "" {
+		t.Fatalf("nothing should be staged:\n%s", s)
+	}
+}
+
+// Staging a file must not move it in the list: git status puts untracked
+// files after tracked ones, so a naive list would reorder.
+func TestFileOrderStableWhenStaging(t *testing.T) {
+	m, dir := setup(t)
+	os.WriteFile(filepath.Join(dir, "0-new.txt"), []byte("x\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "z-new.txt"), []byte("y\n"), 0o644)
+	m.refresh()
+	order := func() string {
+		var ps []string
+		for _, f := range m.files {
+			ps = append(ps, f.Path)
+		}
+		return strings.Join(ps, " ")
+	}
+	want := "0-new.txt a.txt z-new.txt"
+	if got := order(); got != want {
+		t.Fatalf("order = %q, want %q", got, want)
+	}
+	m.selectEntry(0)
+	key(m, "s") // stage the untracked 0-new.txt
+	if got := order(); got != want || m.current().Path != "0-new.txt" {
+		t.Fatalf("after staging, order = %q (selected %s), want %q", got, m.current().Path, want)
+	}
+}
+
+func TestSTogglesLineInDiff(t *testing.T) {
+	m, dir := setup(t)
+	key(m, "enter")
+	m.cursor = rowOf(t, m, diff.Added, "CHANGED")
+	key(m, "s")
+	if s := cached(t, dir); !strings.Contains(s, "+CHANGED") || strings.Contains(s, "\n-line") {
+		t.Fatalf("s in the diff should stage just the line under the cursor:\n%s", s)
+	}
+	key(m, "s")
+	if s := cached(t, dir); s != "" {
+		t.Fatalf("s again should unstage it:\n%s", s)
+	}
+}
+
+// Toggled lines stay in the diff, just marked, so they can be toggled back.
+func TestToggledLineStaysVisible(t *testing.T) {
+	m, _ := setup(t)
+	nRows := len(m.rows)
+	m.focus = diffPane
+	m.toggleLine(rowOf(t, m, diff.Added, "EXTRA"))
+	if len(m.rows) != nRows || !m.rows[rowOf(t, m, diff.Added, "EXTRA")].staged {
+		t.Fatal("the staged line should still be shown, marked staged")
+	}
+	if m.current().State() != git.PartlyStaged {
+		t.Fatalf("file should be partly staged, is %v", m.current().State())
+	}
+}
+
+func TestDragTogglesRange(t *testing.T) {
+	m, dir := setup(t)
+	m.offset = 0
+	x := m.leftWidth() + 3 // on the line numbers
+	yOf := func(kind diff.Kind, text string) int { return 2 + rowOf(t, m, kind, text) - m.offset }
+	removed40 := "line " + strings.Repeat("x", 40%7) + " " + string(rune('a'+40%26))
+
+	// Drag from the removed line 40 down to its replacement: both staged.
+	drag(m, x, yOf(diff.Removed, removed40), yOf(diff.Added, "CHANGED"))
+	s := cached(t, dir)
+	if !strings.Contains(s, "+CHANGED") || !strings.Contains(s, "-"+removed40) || strings.Contains(s, "EXTRA") {
+		t.Fatalf("drag should stage exactly the two lines dragged over:\n%s", s)
+	}
+	if m.dragging {
+		t.Fatal("drag should end on release")
+	}
+
+	// Drag back up over the same (now staged) lines: both unstaged.
+	drag(m, x, yOf(diff.Added, "CHANGED"), yOf(diff.Removed, removed40))
+	if s := cached(t, dir); s != "" {
+		t.Fatalf("dragging from a staged line should unstage the range:\n%s", s)
+	}
+}
+
+// A mixed range follows the line the drag started on.
+func TestDragMixedRangeFollowsFirstLine(t *testing.T) {
+	m, dir := setup(t)
+	m.offset = 0
+	m.toggleLine(rowOf(t, m, diff.Added, "CHANGED")) // stage one line of the pair
+	x := m.leftWidth() + 3
+	removed40 := "line " + strings.Repeat("x", 40%7) + " " + string(rune('a'+40%26))
+	from := 2 + rowOf(t, m, diff.Removed, removed40) - m.offset // unstaged
+	to := 2 + rowOf(t, m, diff.Added, "CHANGED") - m.offset     // staged
+	drag(m, x, from, to)
+	s := cached(t, dir)
+	if !strings.Contains(s, "+CHANGED") || !strings.Contains(s, "-"+removed40) {
+		t.Fatalf("starting on an unstaged line should stage the whole range:\n%s", s)
+	}
+}
+
+func TestLongErrorWraps(t *testing.T) {
+	m, _ := setup(t)
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
+	m.setErrText("error: the following file has staged content different from both the\nfile and the HEAD:\n    some/deeply/nested/path/to/a/file.txt\n(use -f to force removal)")
+	view := m.View()
+	if n := strings.Count(view, "\n") + 1; n != 30 {
+		t.Fatalf("view should fill exactly the screen height, has %d lines", n)
+	}
+	for _, want := range []string{"staged content", "file and the HEAD", "file.txt", "use -f to force removal"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("wrapped error is missing %q", want)
+		}
+	}
+	key(m, "j") // any key dismisses it
+	if m.msg != "" || m.bodyHeight() != 28 {
+		t.Fatal("a key press should clear the message and restore the layout")
+	}
+}
+
+func TestQuitWithDraftAsks(t *testing.T) {
+	m, _ := setup(t)
+	isQuit := func(cmd tea.Cmd) bool {
+		if cmd == nil {
+			return false
+		}
+		_, ok := cmd().(tea.QuitMsg)
+		return ok
+	}
+	press := func(s string) tea.Cmd {
+		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)})
+		return cmd
+	}
+
+	// No draft: q quits straight away.
+	if !isQuit(press("q")) {
+		t.Fatal("q without a draft should quit")
+	}
+
+	press("s") // stage a.txt so the commit dialog can open
+	m.title.SetValue("Half-written message")
+	if isQuit(press("q")) || !m.confirmQuit || !strings.Contains(m.View(), "Quit anyway?") {
+		t.Fatal("q with a draft should ask first")
+	}
+	if isQuit(press("n")) || m.confirmQuit {
+		t.Fatal("n should cancel and stay")
+	}
+	press("q")
+	press("c")
+	if !m.committing || m.title.Value() != "Half-written message" {
+		t.Fatal("c should reopen the commit dialog with the draft intact")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	press("q")
+	if !isQuit(press("y")) {
+		t.Fatal("y should quit anyway")
+	}
+}
+
+func TestClickCommitFields(t *testing.T) {
+	m, _ := setup(t)
+	key(m, "s") // stage a.txt so the commit form opens
+	key(m, "c")
+	if !m.committing || !m.title.Focused() {
+		t.Fatal("commit form should open with the summary focused")
+	}
+	x := m.leftWidth() + 10
+	click(m, x, 1+commitBodyTop+2) // inside the description box
+	if !m.body.Focused() || m.title.Focused() {
+		t.Fatal("clicking the description should focus it")
+	}
+	m.title.SetValue("hello world")
+	click(m, m.leftWidth()+1+4+5, 1+commitTitleTop+1) // on the summary text, 5 chars in
+	if !m.title.Focused() || m.body.Focused() || m.title.Position() != 5 {
+		t.Fatalf("clicking the summary should focus it at the click (pos %d)", m.title.Position())
+	}
+	// The boxes really are where the click handler thinks they are.
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	if !strings.Contains(lines[1+commitTitleTop+1], "hello world") || !strings.Contains(lines[1+commitBodyTop-1], "Description") {
+		t.Fatal("commit form layout doesn't match the click positions")
+	}
+}
+
+func TestCommitButton(t *testing.T) {
+	m, dir := setup(t)
+	press := func(k tea.KeyMsg) { m.Update(k) }
+	key(m, "s") // stage a.txt
+	key(m, "c")
+	for _, r := range "Add things" {
+		press(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	press(tea.KeyMsg{Type: tea.KeyEnter}) // enter in the summary moves on
+	if m.commitField != descriptionField {
+		t.Fatal("enter in the summary should move to the description")
+	}
+	press(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if !m.committing {
+		t.Fatal("ctrl+s should no longer commit")
+	}
+	press(tea.KeyMsg{Type: tea.KeyTab})
+	if m.commitField != commitButton || !strings.Contains(ansi.Strip(m.View()), "Commit to main") {
+		t.Fatal("tab should move onto the Commit button")
+	}
+	press(tea.KeyMsg{Type: tea.KeyShiftTab})
+	press(tea.KeyMsg{Type: tea.KeyTab})
+	press(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.committing {
+		t.Fatalf("enter on the button should commit (error: %s)", m.commitErr)
+	}
+	out, _ := exec.Command("git", "-C", dir, "log", "-1", "--format=%s").Output()
+	if strings.TrimSpace(string(out)) != "Add things" {
+		t.Fatalf("latest commit is %q", out)
+	}
+}
+
+func TestClickCommitButton(t *testing.T) {
+	m, dir := setup(t)
+	key(m, "s")
+	key(m, "c")
+	m.title.SetValue("Clicked")
+	m.View() // lay the form out
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	y := 1 + m.commitButtonLine() + 1 // the label is on the button's middle line
+	if !strings.Contains(lines[y], "Commit to main") {
+		t.Fatalf("button isn't on line %d: %q", y, lines[y])
+	}
+	// Clicking the far left of the pane, away from the button, does nothing.
+	click(m, m.leftWidth()+1+3, y)
+	if !m.committing {
+		t.Fatal("a click left of the button shouldn't commit")
+	}
+	col := ansi.StringWidth(lines[y][:strings.Index(lines[y], "Commit to main")])
+	click(m, col, y-1) // the top padding row counts too
+	out, _ := exec.Command("git", "-C", dir, "log", "-1", "--format=%s").Output()
+	if m.committing || strings.TrimSpace(string(out)) != "Clicked" {
+		t.Fatalf("clicking the button should commit; latest commit is %q (error: %s)", out, m.commitErr)
+	}
+}
+
+func TestCommitButtonDisabledWithoutSummary(t *testing.T) {
+	m, dir := setup(t)
+	press := func(k tea.KeyMsg) { m.Update(k) }
+	key(m, "s")
+	key(m, "c")
+	press(tea.KeyMsg{Type: tea.KeyTab}) // to the description
+	press(tea.KeyMsg{Type: tea.KeyTab}) // the button is skipped: back to the summary
+	if m.commitField != summaryField {
+		t.Fatalf("tab should skip the disabled button, focus is %v", m.commitField)
+	}
+	// Force focus onto it anyway: enter and clicks must still do nothing.
+	m.focusCommitField(commitButton)
+	press(tea.KeyMsg{Type: tea.KeyEnter})
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	y := 1 + m.commitButtonLine() + 1
+	click(m, ansi.StringWidth(lines[y][:strings.Index(lines[y], "Commit to main")]), y)
+	out, _ := exec.Command("git", "-C", dir, "log", "--oneline").Output()
+	if !m.committing || strings.Count(string(out), "\n") != 1 {
+		t.Fatalf("nothing should be committed without a summary:\n%s", out)
+	}
+}

@@ -1,0 +1,64 @@
+package ui
+
+import (
+	"os"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
+)
+
+// A fixed dark theme modelled on GitHub's dark diff view. Every cell is
+// painted, so the terminal's own background never shows through.
+var (
+	bg        = lipgloss.Color("#161b22") // app background
+	barBg     = lipgloss.Color("#21262d") // header, status bar, diff title
+	fg        = lipgloss.Color("#e6edf3")
+	muted     = lipgloss.Color("#7d8590")
+	faint     = lipgloss.Color("#484f58")
+	accent    = lipgloss.Color("#58a6ff")
+	green     = lipgloss.Color("#3fb950")
+	red       = lipgloss.Color("#f85149")
+	yellow    = lipgloss.Color("#d29922")
+	purple    = lipgloss.Color("#a371f7")
+	white     = lipgloss.Color("#ffffff")
+	addBg     = lipgloss.Color("#1b3526")
+	addNumBg  = lipgloss.Color("#25592f")
+	delBg     = lipgloss.Color("#3a1e24")
+	delNumBg  = lipgloss.Color("#6b2a30")
+	offNumBg  = lipgloss.Color("#262c36") // gutter of a change that isn't staged
+	offFg     = lipgloss.Color("#9ba5b0") // its text, dimmed
+	addOffBg  = lipgloss.Color("#16241d")
+	delOffBg  = lipgloss.Color("#261a1f")
+	expBg     = lipgloss.Color("#172a45")
+	expNumBg  = lipgloss.Color("#1f3d6b")
+	expFg     = lipgloss.Color("#79c0ff")
+	cursorBg  = lipgloss.Color("#1f6feb")
+	selBg     = lipgloss.Color("#1c3151")
+	selDimBg  = lipgloss.Color("#262c36")
+	errFg     = lipgloss.Color("#ff7b72")
+	branchBg  = lipgloss.Color("#1c2d45")
+	boxBorder = lipgloss.Color("#30363d")
+
+	base        = lipgloss.NewStyle().Background(bg).Foreground(fg)
+	bar         = lipgloss.NewStyle().Background(barBg).Foreground(fg)
+	dimStyle    = base.Foreground(muted)
+	sepStyle    = base.Foreground(boxBorder)
+	sectionSt   = base.Foreground(muted).Bold(true)
+	appNameSt   = bar.Foreground(accent).Bold(true)
+	branchSt    = lipgloss.NewStyle().Background(branchBg).Foreground(expFg).Padding(0, 1)
+	markerStyle = base.Foreground(accent)
+	errStyle    = bar.Foreground(errFg)
+	okStyle     = bar.Foreground(green)
+
+	statusColors = map[byte]lipgloss.Color{
+		'M': yellow, 'T': yellow, 'A': green, '?': green, 'D': red, 'U': red, 'R': purple, 'C': purple,
+	}
+)
+
+func init() {
+	// Windows Terminal supports 24-bit color but doesn't advertise it, so
+	// without this the theme gets rounded to the harsh 256-color palette.
+	if os.Getenv("COLORTERM") == "truecolor" || os.Getenv("COLORTERM") == "24bit" || os.Getenv("WT_SESSION") != "" {
+		lipgloss.SetColorProfile(termenv.TrueColor)
+	}
+}

@@ -1,0 +1,95 @@
+# gitcue
+
+A small terminal UI for the step before a commit goes live: review your
+changes, stage whole files or individual changes, and commit.
+
+- One list of changed files, each marked fully staged (`✓`), partly staged
+  (`~`) or not staged (`·`)
+- One diff per file showing everything since the last commit. Staged changes
+  are shown in full colour, unstaged ones dimmed, and nothing disappears when
+  you toggle it, so you can always change your mind
+- Diffs with old/new **line numbers**
+- Unchanged code between changes is collapsed. **Expand** it (20 lines at a
+  time, or all) to see the surrounding context
+- Toggle **whole files**, **individual changes** or **single lines**, in
+  and out of the commit
+- **Commit** with a summary and description
+- Shows the current **branch**
+- Mouse support: click files, click a line number to toggle that line (or
+  drag over line numbers to toggle several), click
+  `N unchanged lines` to expand, scroll
+
+Staging uses git's real index, so `git status` and other git tools always
+agree with what gitcue shows.
+
+Deliberately out of scope: push/pull, merging, rebasing, branch switching.
+
+## Install
+
+### Homebrew (macOS, Linux, WSL)
+
+```sh
+brew install paulsturgess/tap/gitcue
+```
+
+### From source
+
+Needs Go 1.25+.
+
+```sh
+go install github.com/paulsturgess/gitcue@latest
+```
+
+## Usage
+
+Run `gitcue` inside a git repository. The Homebrew install also adds a
+`git-cue` link, so `git cue` works too.
+
+| Where | Key | Action |
+|---|---|---|
+| Anywhere | `s` | Toggle the selected file (file list) or the line under the cursor (diff) |
+| | `tab` | Switch between the file list and the diff |
+| | `f` | Toggle full-screen diff (hides the file list) |
+| | `[` / `]` | Previous / next file (works in full screen too) |
+| | `c` | Commit staged changes: fill in the summary (and optional description), then `tab` to the Commit button and press `enter`, or click it. `esc` cancels |
+| | `r` | Refresh (also happens automatically when the terminal regains focus) |
+| | `esc` | Back: leave full screen, return to the file list, or cancel the commit dialog |
+| | `q` | Quit (asks first if you have an unfinished commit message; `ctrl+c` always quits immediately) |
+| File list | `↑` `↓` / `j` `k` | Select a file |
+| | `enter` | Move into the diff |
+| Diff | `↑` `↓` / `j` `k` | Move the cursor |
+| | `n` / `p` | Jump to the next / previous change |
+| | click / drag | Click a line number to toggle that line, or drag down the line numbers to toggle a range (the first line decides whether the range is staged or unstaged) |
+| | `e` / `E` | Expand 20 / all hidden lines above the current change |
+| | `pgup` `pgdown` `g` `G` | Scroll by half a page / to the top / to the bottom |
+
+In the file list, `s` on a partly staged file stages the rest of it, and on
+a fully staged file unstages it. Deleted, renamed and binary files can only be
+toggled as a whole.
+
+## Development
+
+```sh
+go test ./...
+go run .
+./build        # install to ~/.local/bin/gitcue (and git-cue)
+```
+
+### Releasing
+
+Pushing a `v*` tag runs GoReleaser, which attaches Linux and macOS binaries
+(amd64 + arm64) to a GitHub release and updates the Homebrew formula.
+
+One-time setup:
+
+1. Create an empty public repo `paulsturgess/homebrew-tap`.
+2. Create a fine-grained GitHub token with **Contents: read and write** on
+   that repo, and add it to this repo's Actions secrets as
+   `HOMEBREW_TAP_GITHUB_TOKEN`.
+
+Then:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
