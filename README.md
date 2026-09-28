@@ -14,11 +14,13 @@ changes, stage whole files or individual changes, and commit.
 - Toggle **whole files**, **individual changes** or **single lines**, in
   and out of the commit
 - **Commit** with a summary and description
-- **Preview** Markdown files, rendered full screen
+- **Preview** any text file full screen: Markdown rendered, anything else
+  as highlighted source
 - Shows the current **branch**
 - Mouse support: click files, click a line number to toggle that line (or
   drag over line numbers to toggle several), click
-  `N unchanged lines` to expand, scroll
+  `N unchanged lines` to expand, scroll, and drag over code in the diff or
+  preview to **copy** it
 
 Staging uses git's real index, so `git status` and other git tools always
 agree with what gitcue shows.
@@ -53,7 +55,7 @@ Run `gitcue` inside a git repository. The Homebrew install also adds a
 | | `f` | Toggle full-screen diff (hides the file list) |
 | | `[` / `]` | Previous / next file (works in full screen too) |
 | | `c` | Commit staged changes: fill in the summary (and optional description), then `tab` to the Commit button and press `enter`, or click it. `esc` cancels |
-| | `space` | Preview a Markdown file (its working-tree version), rendered full screen. `↑` `↓`, `pgup` `pgdown` and `g` `G` scroll, `m` flips between the rendered view and the source, `[` / `]` move to other files, `space` or `esc` closes it |
+| | `space` | Preview the file's working-tree version full screen: Markdown rendered, anything else as highlighted source. `↑` `↓`, `pgup` `pgdown` and `g` `G` scroll, `m` flips a Markdown file between the rendered view and the source, `[` / `]` move to other files, drag copies text, `space` or `esc` closes it |
 | | `r` | Refresh (also happens automatically when the terminal regains focus) |
 | | `esc` | Back: leave full screen, return to the file list, or cancel the commit dialog |
 | | `q` | Quit (asks first if you have an unfinished commit message; `ctrl+c` always quits immediately) |
@@ -62,8 +64,15 @@ Run `gitcue` inside a git repository. The Homebrew install also adds a
 | Diff | `↑` `↓` / `j` `k` | Move the cursor |
 | | `n` / `p` | Jump to the next / previous change |
 | | click / drag | Click a line number to toggle that line, or drag down the line numbers to toggle a range (the first line decides whether the range is staged or unstaged) |
+| | drag over code | Copy the text dragged over, without line numbers or `+`/`-` signs |
 | | `e` / `E` | Expand 20 / all hidden lines above the current change |
 | | `pgup` `pgdown` `g` `G` | Scroll by half a page / to the top / to the bottom |
+
+Copying locally uses the system clipboard; over
+SSH it asks the terminal to set the clipboard (OSC 52), which some
+terminals need allowing first (in iTerm2: *Applications in terminal may
+access clipboard*). To select text anywhere else, use your terminal's own
+selection by holding Shift while dragging (Option in iTerm2).
 
 In the file list, `s` on a partly staged file stages the rest of it, and on
 a fully staged file unstages it. Deleted, renamed and binary files can only be

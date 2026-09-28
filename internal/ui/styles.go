@@ -36,6 +36,7 @@ var (
 	cursorBg  = lipgloss.Color("#1f6feb")
 	selBg     = lipgloss.Color("#1c3151")
 	selDimBg  = lipgloss.Color("#262c36")
+	textSelBg = lipgloss.Color("#264f78") // text selected with the mouse
 	errFg     = lipgloss.Color("#ff7b72")
 	branchBg  = lipgloss.Color("#1c2d45")
 	boxBorder = lipgloss.Color("#30363d")
@@ -52,6 +53,7 @@ var (
 	markerStyle = base.Foreground(accent)
 	errStyle    = bar.Foreground(errFg)
 	okStyle     = bar.Foreground(green)
+	selectSt    = lipgloss.NewStyle().Background(textSelBg).Foreground(white)
 
 	statusColors = map[byte]lipgloss.Color{
 		'M': yellow, 'T': yellow, 'A': green, '?': green, 'D': red, 'U': red, 'R': purple, 'C': purple,

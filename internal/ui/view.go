@@ -107,11 +107,15 @@ func (m *Model) viewStatus() string {
 	case m.committing:
 		keys = [][2]string{{"tab", "next field"}, {"enter", "commit (on the button)"}, {"esc", "cancel"}}
 	case m.previewing:
-		mode := [2]string{"m", "source"}
-		if m.previewRaw {
-			mode = [2]string{"m", "preview"}
+		keys = [][2]string{{"↑↓", "scroll"}}
+		if isMarkdown(m.diffPath) {
+			mode := [2]string{"m", "source"}
+			if m.previewRaw {
+				mode = [2]string{"m", "preview"}
+			}
+			keys = append(keys, mode)
 		}
-		keys = [][2]string{{"↑↓", "scroll"}, mode, {"space/esc", "close preview"}, {"[ ]", "prev/next file"}, {"q", "quit"}}
+		keys = append(keys, [][2]string{{"drag", "copy"}, {"space/esc", "close preview"}, {"[ ]", "prev/next file"}, {"q", "quit"}}...)
 	case m.focus == diffPane:
 		screen := [2]string{"f", "full screen"}
 		if m.fullscreen {
@@ -201,14 +205,15 @@ func (m *Model) viewDiff(w, h int) []string {
 	}
 	for i := m.offset; i < end; i++ {
 		highlight := (i == m.cursor && m.focus == diffPane) || m.inDrag(i)
-		lines = append(lines, m.renderRow(m.rows[i], w, numW, highlight, curHunk))
+		text, _ := m.selText(i)
+		lines = append(lines, m.renderRow(m.rows[i], w, numW, highlight, m.selSpan(i, text), curHunk))
 	}
 	return fill(lines, w, h)
 }
 
 func (m *Model) viewPreview(w, h int) []string {
 	mode := "Preview"
-	if m.previewRaw {
+	if m.previewSource() {
 		mode = "Source"
 	}
 	t := bar.Foreground(muted).Render(fmt.Sprintf(" %d/%d", m.sel+1, len(m.files))) +
@@ -217,8 +222,8 @@ func (m *Model) viewPreview(w, h int) []string {
 	rendered := m.preview()
 	m.scrollPreview(0) // re-rendering at a new width or after an edit can shorten it
 	end := min(m.previewOffset+h-1, len(rendered))
-	for _, l := range rendered[m.previewOffset:end] {
-		lines = append(lines, paint(l, w))
+	for i := m.previewOffset; i < end; i++ {
+		lines = append(lines, paint(highlightCells(rendered[i], m.previewSelCells(i)), w))
 	}
 	return fill(lines, w, h)
 }
@@ -275,7 +280,8 @@ func (m *Model) numberWidth() int {
 	return max(len(strconv.Itoa(hi)), 3)
 }
 
-func (m *Model) renderRow(r row, w, numW int, isCursor bool, curHunk int) string {
+// renderRow draws a diff row, with the cells sel of its code selected.
+func (m *Model) renderRow(r row, w, numW int, isCursor bool, sel span, curHunk int) string {
 	gutterW := 1 + numW + 2 + numW + 1 // " old  new "
 	switch r.kind {
 	case infoRow:
@@ -350,6 +356,7 @@ func (m *Model) renderRow(r row, w, numW int, isCursor bool, curHunk int) string
 		}
 	}
 	code := signSt.Render(" "+sign+" ") + codeSt.Render(cleanText(l.Text))
+	code = highlightCells(code, span{sel.from + 3, sel.to + 3})
 	return marker + numSt.Render(gutter) + fit(code, w-gutterW-1, codeSt)
 }
 
@@ -359,16 +366,14 @@ func cleanText(s string) string {
 	var b strings.Builder
 	col := 0
 	for _, r := range s {
+		n := runeCells(r, col)
 		switch {
 		case r == '\t':
-			n := 4 - col%4
 			b.WriteString(strings.Repeat(" ", n))
-			col += n
-		case r < 0x20 || r == 0x7f:
-		default:
+		case r >= 0x20 && r != 0x7f:
 			b.WriteRune(r)
-			col++
 		}
+		col += n
 	}
 	return b.String()
 }

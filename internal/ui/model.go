@@ -90,13 +90,14 @@ type Model struct {
 
 	fullscreen bool // diff uses the whole width, file list hidden
 
-	// A full-screen rendered preview of a Markdown file's working-tree
-	// version, replacing the diff until it's closed. m flips it to the raw
-	// source and back.
+	// A full-screen preview of the file's working-tree version, replacing
+	// the diff until it's closed: Markdown rendered (m flips it to the raw
+	// source and back), anything else as highlighted source.
 	previewing     bool
-	previewRaw     bool     // showing the source rather than the rendered view
-	previewLines   []string // rendered, nil until needed
-	previewWidth   int      // width previewLines was rendered at
+	previewRaw     bool      // showing the source rather than the rendered view
+	previewLines   []string  // rendered, nil until needed
+	previewSrc     []textPos // in the source view, where each rendered line starts in the source
+	previewWidth   int       // width previewLines was rendered at
 	previewOffset  int
 	prevFullscreen bool // state to restore when the preview closes
 	prevFocus      pane
@@ -104,6 +105,12 @@ type Model struct {
 	// A mouse drag over line numbers, from row dragFrom to row dragTo.
 	dragging         bool
 	dragFrom, dragTo int
+
+	// A mouse drag over text, selecting from selFrom to selTo (inclusive) to
+	// copy. It only counts once the pointer moves, so a plain click selects
+	// nothing, and stays highlighted until the next key or click.
+	selecting, selMoved bool
+	selFrom, selTo      textPos
 
 	committing  bool
 	title       textinput.Model
@@ -293,6 +300,7 @@ func (m *Model) isStaged(l diff.Line) bool {
 // buildRows lays out the diff: each hunk, with the unchanged lines between
 // hunks collapsed into expander rows unless they've been revealed.
 func (m *Model) buildRows() {
+	m.clearSelection()
 	m.rows = m.rows[:0]
 	fd := m.fd
 	switch {
@@ -724,19 +732,25 @@ func isMarkdown(path string) bool {
 	return false
 }
 
-// canPreview reports whether the current file can be previewed: a Markdown
-// file that still exists in the working tree.
+// canPreview reports whether the current file can be previewed: it has
+// text in the working tree.
 func (m *Model) canPreview() bool {
-	f := m.current()
-	return f != nil && isMarkdown(f.Path) && m.newLines != nil
+	return m.current() != nil && m.newLines != nil
 }
 
-// openPreview shows the current file rendered as Markdown, full screen.
+// previewSource reports whether the preview shows source rather than
+// rendered Markdown.
+func (m *Model) previewSource() bool {
+	return m.previewRaw || !isMarkdown(m.diffPath)
+}
+
+// openPreview shows the current file full screen.
 func (m *Model) openPreview() {
 	if !m.canPreview() {
-		m.setErrText("Preview is only available for Markdown files.")
+		m.setErrText("Nothing to preview: this file has no text in the working tree.")
 		return
 	}
+	m.clearSelection()
 	m.previewing = true
 	m.prevFullscreen, m.prevFocus = m.fullscreen, m.focus
 	m.fullscreen, m.focus = true, diffPane
@@ -749,13 +763,14 @@ func (m *Model) closePreview() {
 		return
 	}
 	m.previewing, m.previewLines = false, nil
+	m.clearSelection()
 	m.fullscreen, m.focus = m.prevFullscreen, m.prevFocus
 	m.clampCursor()
 }
 
 // syncPreview keeps an open preview in step with the file it shows: it's
-// re-rendered when the file changes, follows [ and ] to other Markdown
-// files, and closes on anything else.
+// re-rendered when the file changes, follows [ and ] to other files, and
+// closes on one it can't preview.
 func (m *Model) syncPreview(changedFile bool) {
 	if !m.previewing {
 		return
@@ -776,10 +791,11 @@ func (m *Model) syncPreview(changedFile bool) {
 func (m *Model) preview() []string {
 	if m.previewLines == nil || m.previewWidth != m.width {
 		m.previewWidth = m.width
-		if m.previewRaw {
-			m.previewLines = renderSource(m.newLines, m.width)
+		m.clearSelection()
+		if m.previewSource() {
+			m.previewLines, m.previewSrc = renderSource(m.newLines, lexerFor(m.diffPath), m.width)
 		} else {
-			m.previewLines = renderMarkdown(strings.Join(m.newLines, "\n"), m.width)
+			m.previewLines, m.previewSrc = renderMarkdown(strings.Join(m.newLines, "\n"), m.width), nil
 		}
 	}
 	return m.previewLines
