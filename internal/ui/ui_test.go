@@ -180,6 +180,10 @@ func TestToggleFile(t *testing.T) {
 	if s := cached(t, dir); s != "" {
 		t.Fatalf("s again should unstage it:\n%s", s)
 	}
+	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	if m.current().State() != git.FullyStaged {
+		t.Fatal("space should stage the file like s")
+	}
 }
 
 func TestFullscreen(t *testing.T) {
@@ -521,15 +525,16 @@ func TestMarkdownPreview(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "doc.md"), []byte("# Big Title\n\nSome **bold** text.\n\n## Sub Heading\n\n#### Deep Heading\n"), 0o644)
 	m.refresh()
 	space := tea.KeyMsg{Type: tea.KeySpace}
+	open := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")}
 
 	m.msg = ""
-	if !strings.Contains(ansi.Strip(m.viewStatus()), "space preview") {
+	if !strings.Contains(ansi.Strip(m.viewStatus()), "o open") {
 		t.Fatal("the file list should hint at the preview for any text file")
 	}
-	m.Update(space) // a.txt
+	m.Update(open) // a.txt
 	view := ansi.Strip(m.View())
 	if !m.previewing || !strings.Contains(view, "a.txt  Source (working tree)") || !strings.Contains(view, "  11  EXTRA") {
-		t.Fatalf("space on a non-Markdown file should preview its source:\n%s", view)
+		t.Fatalf("o on a non-Markdown file should preview its source:\n%s", view)
 	}
 	key(m, "m")
 	if m.previewRaw || strings.Contains(ansi.Strip(m.viewStatus()), "m source") {
@@ -542,12 +547,12 @@ func TestMarkdownPreview(t *testing.T) {
 		t.Fatalf("expected doc.md selected, got %s", m.current().Path)
 	}
 	m.msg = ""
-	if !strings.Contains(ansi.Strip(m.viewStatus()), "space preview") {
+	if !strings.Contains(ansi.Strip(m.viewStatus()), "o open") {
 		t.Fatal("the file list should hint at the preview for a Markdown file")
 	}
-	m.Update(space)
+	m.Update(open)
 	if !m.previewing || !m.fullscreen {
-		t.Fatal("space on a Markdown file should open a full-screen preview")
+		t.Fatal("o on a Markdown file should open a full-screen preview")
 	}
 	view = ansi.Strip(m.View())
 	if !strings.Contains(view, "Big Title") || !strings.Contains(view, "Deep Heading") ||
@@ -560,14 +565,14 @@ func TestMarkdownPreview(t *testing.T) {
 		t.Fatalf("s should do nothing in the preview:\n%s", s)
 	}
 
-	m.Update(space)
+	m.Update(open)
 	if m.previewing || m.fullscreen || m.focus != filesPane {
-		t.Fatal("space again should close the preview and restore the previous layout")
+		t.Fatal("o again should close the preview and restore the previous layout")
 	}
 
 	// [ to another text file previews that; [ to a binary file drops back
 	// to its diff.
-	m.Update(space)
+	m.Update(open)
 	key(m, "[")
 	if !m.previewing || m.current().Path != "b.txt" || !strings.Contains(ansi.Strip(m.View()), "  1  new") {
 		t.Fatal("[ onto b.txt should preview it")
@@ -578,9 +583,9 @@ func TestMarkdownPreview(t *testing.T) {
 	if m.previewing || m.current().Path != "a.bin" || m.focus != diffPane || m.fullscreen {
 		t.Fatalf("moving onto a.bin should close the preview, got previewing=%v fullscreen=%v", m.previewing, m.fullscreen)
 	}
-	m.Update(space)
+	m.Update(open)
 	if m.previewing || !m.msgErr {
-		t.Fatal("space on a binary file should explain, not preview")
+		t.Fatal("o on a binary file should explain, not preview")
 	}
 }
 
@@ -679,7 +684,7 @@ func TestPreviewDragCopiesSource(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\n"+long+"\n"), 0o644)
 	m.refresh()
 	m.selectEntry(1)
-	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	key(m, "o")
 	if m.current().Path != "main.go" || len(m.preview()) != 4 {
 		t.Fatalf("expected main.go's 3 lines, the last wrapped onto 2 rows, got %d", len(m.preview()))
 	}
@@ -710,7 +715,7 @@ func TestPreviewDragCopiesRenderedText(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "doc.md"), []byte("Some **bold** text.\n\n- item\n"), 0o644)
 	m.refresh()
 	m.selectEntry(1)
-	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	key(m, "o")
 	var first, last int
 	for i, l := range m.preview() {
 		switch plain := ansi.Strip(l); {
@@ -735,7 +740,7 @@ func TestPreviewScrollSurvivesResize(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "doc.md"), []byte(strings.Repeat("A long paragraph of words that wraps. ", 200)+"\n"), 0o644)
 	m.refresh()
 	m.selectEntry(1)
-	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	key(m, "o")
 	m.Update(tea.WindowSizeMsg{Width: 30, Height: 20})
 	key(m, "G")
 	m.Update(tea.WindowSizeMsg{Width: 300, Height: 20})
@@ -751,7 +756,7 @@ func TestPreviewSourceToggle(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "doc.md"), []byte("# Big Title\n\n"+long+"\n\n## Sub Heading\n"), 0o644)
 	m.refresh()
 	m.selectEntry(1)
-	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	key(m, "o")
 
 	key(m, "m")
 	view := ansi.Strip(m.View())
@@ -774,8 +779,8 @@ func TestPreviewSourceToggle(t *testing.T) {
 	}
 
 	key(m, "m")
-	m.Update(tea.KeyMsg{Type: tea.KeySpace})
-	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	key(m, "o")
+	key(m, "o")
 	if m.previewRaw {
 		t.Fatal("reopening the preview should start on the rendered view")
 	}

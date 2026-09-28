@@ -115,18 +115,18 @@ func (m *Model) viewStatus() string {
 			}
 			keys = append(keys, mode)
 		}
-		keys = append(keys, [][2]string{{"drag", "copy"}, {"space/esc", "close preview"}, {"[ ]", "prev/next file"}, {"q", "quit"}}...)
+		keys = append(keys, [][2]string{{"drag", "copy"}, {"o/esc", "close preview"}, {"[ ]", "prev/next file"}, {"q", "quit"}}...)
 	case m.focus == diffPane:
 		screen := [2]string{"f", "full screen"}
 		if m.fullscreen {
 			screen = [2]string{"f/esc", "exit full screen"}
 		}
-		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"s", "toggle line"},
+		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", "toggle line"},
 			{"e/E", "expand"}, screen, {"[ ]", "prev/next file"}, {"c", "commit"}, {"q", "quit"}}
 	default:
-		keys = [][2]string{{"↑↓", "select"}, {"s", "toggle file"}, {"enter", "view diff"}}
+		keys = [][2]string{{"↑↓", "select"}, {"space", "toggle file"}, {"enter", "view diff"}}
 		if m.canPreview() {
-			keys = append(keys, [2]string{"space", "preview"})
+			keys = append(keys, [2]string{"o", "open"})
 		}
 		keys = append(keys, [][2]string{{"f", "full screen"}, {"c", "commit"}, {"r", "refresh"}, {"q", "quit"}}...)
 	}

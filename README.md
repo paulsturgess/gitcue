@@ -42,12 +42,12 @@ so `git cue` works too.
 
 | Where | Key | Action |
 |---|---|---|
-| Anywhere | `s` | Toggle the selected file (file list) or the line under the cursor (diff) |
+| Anywhere | `space` / `s` | Toggle the selected file (file list) or the line under the cursor (diff) |
 | | `tab` | Switch between the file list and the diff |
 | | `f` | Toggle full-screen diff (hides the file list) |
 | | `[` / `]` | Previous / next file (works in full screen too) |
 | | `c` | Commit staged changes: fill in the summary (and optional description), then `tab` to the Commit button and press `enter`, or click it. `esc` cancels |
-| | `space` | Preview the file's working-tree version full screen: Markdown rendered, anything else as highlighted source. `↑` `↓`, `pgup` `pgdown` and `g` `G` scroll, `m` flips a Markdown file between the rendered view and the source, `[` / `]` move to other files, drag copies text, `space` or `esc` closes it |
+| | `o` | Open the file's working-tree version full screen: Markdown rendered, anything else as highlighted source. `↑` `↓`, `pgup` `pgdown` and `g` `G` scroll, `m` flips a Markdown file between the rendered view and the source, `[` / `]` move to other files, drag copies text, `o`, `space` or `esc` closes it |
 | | `r` | Refresh (also happens automatically when the terminal regains focus) |
 | | `esc` | Back: leave full screen, return to the file list, or cancel the commit dialog |
 | | `q` | Quit (asks first if you have an unfinished commit message; `ctrl+c` always quits immediately) |
@@ -66,7 +66,7 @@ terminals need allowing first (in iTerm2: *Applications in terminal may
 access clipboard*). To select text anywhere else, use your terminal's own
 selection by holding Shift while dragging (Option in iTerm2).
 
-In the file list, `s` on a partly staged file stages the rest of it, and on
+In the file list, `space` on a partly staged file stages the rest of it, and on
 a fully staged file unstages it. Deleted, renamed and binary files can only be
 toggled as a whole.
 

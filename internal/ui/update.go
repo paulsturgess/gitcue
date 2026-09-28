@@ -94,11 +94,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	case "r":
 		m.refresh()
 		m.setMsg("Refreshed.")
-	case " ":
+	case "o":
 		m.openPreview()
 	case "c":
 		return m.startCommit()
-	case "s":
+	case " ", "s":
 		if inDiff {
 			m.toggleLine(m.cursor)
 		} else {
@@ -136,7 +136,7 @@ func (m *Model) handlePreviewKey(msg tea.KeyMsg) bool {
 	switch msg.String() {
 	case "q", "ctrl+c", "r", "[", "]":
 		return false
-	case " ", "esc":
+	case "o", " ", "esc":
 		m.closePreview()
 	case "m":
 		if isMarkdown(m.diffPath) {
