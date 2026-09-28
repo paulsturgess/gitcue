@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,10 +64,16 @@ func setup(t *testing.T) (*Model, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prevCopy := copyToClipboard
+	copyToClipboard = func(s string) { copied = s }
+	t.Cleanup(func() { copyToClipboard, copied = prevCopy, "" })
 	m := New(repo)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 60})
 	return m, dir
 }
+
+// copied is what the last copy put on the clipboard.
+var copied string
 
 func click(m *Model, x, y int) {
 	drag(m, x, y, y)
@@ -515,14 +522,20 @@ func TestMarkdownPreview(t *testing.T) {
 	m.refresh()
 	space := tea.KeyMsg{Type: tea.KeySpace}
 
-	m.Update(space) // a.txt
-	if m.previewing || !m.msgErr {
-		t.Fatal("space on a non-Markdown file should explain, not preview")
-	}
 	m.msg = ""
-	if bar := ansi.Strip(m.viewStatus()); !strings.Contains(bar, "toggle file") || strings.Contains(bar, "preview") {
-		t.Fatal("the preview hint should only show for Markdown files")
+	if !strings.Contains(ansi.Strip(m.viewStatus()), "space preview") {
+		t.Fatal("the file list should hint at the preview for any text file")
 	}
+	m.Update(space) // a.txt
+	view := ansi.Strip(m.View())
+	if !m.previewing || !strings.Contains(view, "a.txt  Source (working tree)") || !strings.Contains(view, "  11  EXTRA") {
+		t.Fatalf("space on a non-Markdown file should preview its source:\n%s", view)
+	}
+	key(m, "m")
+	if m.previewRaw || strings.Contains(ansi.Strip(m.viewStatus()), "m source") {
+		t.Fatal("m only applies to Markdown files")
+	}
+	m.Update(space)
 
 	m.selectEntry(2)
 	if m.current().Path != "doc.md" {
@@ -536,7 +549,7 @@ func TestMarkdownPreview(t *testing.T) {
 	if !m.previewing || !m.fullscreen {
 		t.Fatal("space on a Markdown file should open a full-screen preview")
 	}
-	view := ansi.Strip(m.View())
+	view = ansi.Strip(m.View())
 	if !strings.Contains(view, "Big Title") || !strings.Contains(view, "Deep Heading") ||
 		strings.Contains(view, "#") || strings.Contains(view, "**bold**") {
 		t.Fatalf("expected rendered Markdown:\n%s", view)
@@ -552,11 +565,168 @@ func TestMarkdownPreview(t *testing.T) {
 		t.Fatal("space again should close the preview and restore the previous layout")
 	}
 
-	// [ to a non-Markdown file drops back to its diff.
+	// [ to another text file previews that; [ to a binary file drops back
+	// to its diff.
 	m.Update(space)
 	key(m, "[")
-	if m.previewing || m.current().Path != "b.txt" || m.focus != diffPane || m.fullscreen {
-		t.Fatalf("[ onto b.txt should close the preview, got previewing=%v fullscreen=%v", m.previewing, m.fullscreen)
+	if !m.previewing || m.current().Path != "b.txt" || !strings.Contains(ansi.Strip(m.View()), "  1  new") {
+		t.Fatal("[ onto b.txt should preview it")
+	}
+	os.WriteFile(filepath.Join(dir, "a.bin"), []byte{0, 1, 2, 0}, 0o644)
+	m.refresh()
+	m.selectEntry(0)
+	if m.previewing || m.current().Path != "a.bin" || m.focus != diffPane || m.fullscreen {
+		t.Fatalf("moving onto a.bin should close the preview, got previewing=%v fullscreen=%v", m.previewing, m.fullscreen)
+	}
+	m.Update(space)
+	if m.previewing || !m.msgErr {
+		t.Fatal("space on a binary file should explain, not preview")
+	}
+}
+
+// dragTo presses at (fromX, fromY), moves to (toX, toY) and releases there.
+func dragTo(m *Model, fromX, fromY, toX, toY int) {
+	m.Update(tea.MouseMsg{X: fromX, Y: fromY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m.Update(tea.MouseMsg{X: toX, Y: toY, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion})
+	m.Update(tea.MouseMsg{X: toX, Y: toY, Button: tea.MouseButtonNone, Action: tea.MouseActionRelease})
+}
+
+func TestDragOverCodeCopiesText(t *testing.T) {
+	m, dir := setup(t)
+	m.offset = 0
+	x := m.diffTextX()
+	extra := rowOf(t, m, diff.Added, "EXTRA")
+	y := 2 + extra
+	line10 := m.rows[extra-1].line.Text
+
+	dragTo(m, x+2, y-1, x+1, y) // from line 10's third character to EXTRA's second
+	want := line10[2:] + "\nEX"
+	if copied != want || m.msg != fmt.Sprintf("Copied %d characters.", len(want)) {
+		t.Fatalf("copied %q (%q), want %q", copied, m.msg, want)
+	}
+	if s := cached(t, dir); s != "" {
+		t.Fatalf("selecting code shouldn't stage anything:\n%s", s)
+	}
+	if !strings.Contains(m.View(), selectSt.Render("EX")) {
+		t.Fatal("the selection should stay highlighted after copying")
+	}
+	key(m, "j")
+	if m.selMoved {
+		t.Fatal("a key should clear the selection")
+	}
+
+	for _, c := range []struct {
+		name         string
+		fromX, fromY int
+		toX, toY     int
+		want         string
+	}{
+		{"backwards", x + 1, y, x + 2, y - 1, line10[2:] + "\nEX"},
+		{"part of a line", x + 1, y, x + 3, y, "XTR"},
+		{"past the end of the line", x + 1, y, x + 60, y, "XTRA"},
+		{"from the +/- sign", x - 2, y, x, y, "E"},
+	} {
+		copied = ""
+		dragTo(m, c.fromX, c.fromY, c.toX, c.toY)
+		if copied != c.want {
+			t.Errorf("%s: copied %q, want %q", c.name, copied, c.want)
+		}
+	}
+
+	copied = ""
+	click(m, x+1, y)
+	if copied != "" || m.cursor != extra {
+		t.Fatalf("a plain click should move the cursor and copy nothing, copied %q", copied)
+	}
+}
+
+func TestCutCols(t *testing.T) {
+	for _, c := range []struct {
+		raw  string
+		s    span
+		want string
+	}{
+		{"\tfoo", span{2, 5}, "\tf"}, // the tab covers columns 0 to 3
+		{"a世b", span{2, 3}, "世"},
+		{"e\u0301x", span{0, 1}, "e\u0301"},
+		{"a\rb", span{0, 2}, "ab"},
+	} {
+		if got := cutCols(c.raw, c.s); got != c.want {
+			t.Errorf("cutCols(%q, %v) = %q, want %q", c.raw, c.s, got, c.want)
+		}
+	}
+}
+
+// Dragging past the bottom of the diff scrolls it, extending the selection.
+func TestDragSelectionScrolls(t *testing.T) {
+	m, _ := setup(t)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 10})
+	m.offset = 0
+	x, bottom := m.diffTextX(), 1+m.diffHeight()
+	m.Update(tea.MouseMsg{X: x, Y: 3, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}) // row 0 is an expander
+	for range 3 {
+		m.Update(tea.MouseMsg{X: x, Y: bottom + 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion})
+	}
+	m.Update(tea.MouseMsg{X: x, Y: bottom + 1, Button: tea.MouseButtonNone, Action: tea.MouseActionRelease})
+	if m.offset != 3 || m.selTo.line != m.offset+m.diffHeight()-1 {
+		t.Fatalf("offset %d, selection to row %d", m.offset, m.selTo.line)
+	}
+}
+
+func TestPreviewDragCopiesSource(t *testing.T) {
+	m, dir := setup(t)
+	long := "// " + strings.Repeat("word ", 25)
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\n"+long+"\n"), 0o644)
+	m.refresh()
+	m.selectEntry(1)
+	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	if m.current().Path != "main.go" || len(m.preview()) != 4 {
+		t.Fatalf("expected main.go's 3 lines, the last wrapped onto 2 rows, got %d", len(m.preview()))
+	}
+	x := sourceGutter(3)
+	textW := 100 - x - 1 // what the second row starts at
+
+	for _, c := range []struct {
+		name         string
+		fromX, fromY int
+		toX, toY     int
+		want         string
+	}{
+		{"a wrapped line", x, 4, 99, 5, long},
+		{"across the wrap", x + 3, 4, x + 1, 5, long[3 : textW+2]},
+		{"past the end of a wrapped row", x + 3, 4, 99, 4, long[3:textW]},
+		{"every line", x, 2, 99, 5, "package main\n\n" + long},
+	} {
+		copied = ""
+		dragTo(m, c.fromX, c.fromY, c.toX, c.toY)
+		if copied != c.want {
+			t.Errorf("%s: copied %q, want %q", c.name, copied, c.want)
+		}
+	}
+}
+
+func TestPreviewDragCopiesRenderedText(t *testing.T) {
+	m, dir := setup(t)
+	os.WriteFile(filepath.Join(dir, "doc.md"), []byte("Some **bold** text.\n\n- item\n"), 0o644)
+	m.refresh()
+	m.selectEntry(1)
+	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	var first, last int
+	for i, l := range m.preview() {
+		switch plain := ansi.Strip(l); {
+		case strings.Contains(plain, "Some bold text."):
+			first = i
+		case strings.Contains(plain, "• item"):
+			last = i
+		}
+	}
+	dragTo(m, renderedMargin, 2+first, 99, 2+last)
+	if !strings.HasPrefix(copied, "Some bold text.\n") || !strings.HasSuffix(copied, "• item") {
+		t.Fatalf("copied %q, want the rendered text without the margin", copied)
+	}
+	dragTo(m, renderedMargin+5, 2+first, renderedMargin+8, 2+first)
+	if copied != "bold" {
+		t.Fatalf("copied %q, want bold", copied)
 	}
 }
 

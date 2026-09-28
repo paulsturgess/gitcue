@@ -25,7 +25,8 @@ Files pane:  ↑↓ select · s stage/unstage file · enter view diff
 Diff pane:   ↑↓ move · n/p next/prev change · [ ] prev/next file
              s toggle line (or click its number, or drag over several)
              e expand 20 hidden lines · E expand all · f full screen
-Anywhere:    c commit · r refresh · esc back · q quit
+             drag over code to copy it
+Anywhere:    space preview · c commit · r refresh · esc back · q quit
 `
 
 func main() {

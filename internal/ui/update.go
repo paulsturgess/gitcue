@@ -40,6 +40,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	m.msg = ""
+	m.clearSelection()
 	if m.confirmQuit {
 		m.confirmQuit = false
 		switch msg.String() {
@@ -138,7 +139,9 @@ func (m *Model) handlePreviewKey(msg tea.KeyMsg) bool {
 	case " ", "esc":
 		m.closePreview()
 	case "m":
-		m.togglePreviewRaw()
+		if isMarkdown(m.diffPath) {
+			m.togglePreviewRaw()
+		}
 	case "up", "k":
 		m.scrollPreview(-1)
 	case "down", "j":
@@ -156,11 +159,25 @@ func (m *Model) handlePreviewKey(msg tea.KeyMsg) bool {
 }
 
 func (m *Model) handlePreviewMouse(ev tea.MouseEvent) {
-	switch ev.Button {
-	case tea.MouseButtonWheelUp:
+	body := ev.Y - 1
+	switch {
+	case ev.Button == tea.MouseButtonWheelUp:
 		m.scrollPreview(-3)
-	case tea.MouseButtonWheelDown:
+	case ev.Button == tea.MouseButtonWheelDown:
 		m.scrollPreview(3)
+	case m.selecting && ev.Action == tea.MouseActionMotion:
+		m.selMoved = true
+		m.selTo = m.previewSelectPos(ev.X, body)
+	case m.selecting && ev.Action == tea.MouseActionRelease:
+		m.selecting = false
+		if m.selMoved {
+			m.copySelection()
+		}
+	case ev.Button == tea.MouseButtonLeft && ev.Action == tea.MouseActionPress:
+		m.clearSelection()
+		if i := m.previewOffset + body - 1; body > 0 && body < m.bodyHeight() && i < len(m.preview()) {
+			m.startSelection(m.previewPos(ev.X, i))
+		}
 	}
 }
 
@@ -197,8 +214,17 @@ func (m *Model) handleMouse(ev tea.MouseEvent) {
 	case m.dragging && ev.Action == tea.MouseActionRelease:
 		m.dragging = false
 		m.toggleRange(m.dragFrom, m.dragRow(body))
+	case m.selecting && ev.Action == tea.MouseActionMotion:
+		m.selMoved = true
+		m.selTo = m.diffSelectPos(ev.X, body)
+	case m.selecting && ev.Action == tea.MouseActionRelease:
+		m.selecting = false
+		if m.selMoved {
+			m.copySelection()
+		}
 	case ev.Button == tea.MouseButtonLeft && ev.Action == tea.MouseActionPress:
 		m.dragging = false
+		m.clearSelection()
 		if body < 0 || body >= m.bodyHeight() {
 			return
 		}
@@ -231,6 +257,8 @@ func (m *Model) handleMouse(ev tea.MouseEvent) {
 			// toggles every line dragged over (or just this one for a click),
 			// like GitHub Desktop.
 			m.dragging, m.dragFrom, m.dragTo = true, i, i
+		case m.rows[i].kind == codeRow:
+			m.startSelection(textPos{i, ev.X - m.diffTextX()})
 		}
 		m.clampCursor()
 	}

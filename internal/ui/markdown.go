@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -155,30 +156,47 @@ func renderCodePanel(b codeBlock, w int) []string {
 	blank := codeStyle.Render(strings.Repeat(" ", w))
 	rows := []string{blank}
 	for _, segs := range highlight(b.lines, lexer, codeStyle) {
-		for _, row := range wrapSegments(segs, w-4, codeStyle) {
+		wrapped, _ := wrapSegments(segs, w-4, codeStyle)
+		for _, row := range wrapped {
 			rows = append(rows, pad+row+pad)
 		}
 	}
 	return append(rows, blank)
 }
 
-// renderSource lays out Markdown source lines for a pane w cells wide:
-// syntax highlighted, numbered like the diff, and wrapped rather than cut
-// off, since a whole paragraph is often one long line.
-func renderSource(lines []string, w int) []string {
-	numW := max(len(strconv.Itoa(len(lines))), 3)
+// renderSource lays out source lines for a pane w cells wide: syntax
+// highlighted, numbered like the diff, and wrapped rather than cut off, since
+// a whole Markdown paragraph is often one long line. src gives the source
+// line and column each rendered line starts at.
+func renderSource(lines []string, lexer chroma.Lexer, w int) (out []string, src []textPos) {
+	numW := sourceGutter(len(lines)) - 3
 	textW := max(w-numW-4, 10) // " 123  text "
 	numSt := base.Foreground(faint)
 
-	var out []string
-	for i, segs := range highlight(lines, lexers.Get("markdown"), base) {
+	for i, segs := range highlight(lines, lexer, base) {
 		num := fmt.Sprintf(" %*d  ", numW, i+1)
-		for _, row := range wrapSegments(segs, textW, base) {
+		rows, starts := wrapSegments(segs, textW, base)
+		for j, row := range rows {
 			out = append(out, numSt.Render(num)+row)
+			src = append(src, textPos{i, starts[j]})
 			num = strings.Repeat(" ", numW+3)
 		}
 	}
-	return out
+	return out, src
+}
+
+// sourceGutter is the width of the line numbers in the source view of a
+// file with n lines.
+func sourceGutter(n int) int {
+	return max(len(strconv.Itoa(n)), 3) + 3
+}
+
+// lexerFor picks a syntax highlighter from a file's name.
+func lexerFor(path string) chroma.Lexer {
+	if l := lexers.Match(filepath.Base(path)); l != nil {
+		return l
+	}
+	return lexers.Fallback
 }
 
 // segment is a run of text drawn in one style.
@@ -225,11 +243,11 @@ func highlight(src []string, lexer chroma.Lexer, st lipgloss.Style) [][]segment 
 }
 
 // wrapSegments breaks a line of segments into rows of at most w cells,
-// each padded to w with pad.
-func wrapSegments(segs []segment, w int, pad lipgloss.Style) []string {
-	var rows []string
+// each padded to w with pad, and returns the column each row starts at.
+func wrapSegments(segs []segment, w int, pad lipgloss.Style) (rows []string, starts []int) {
 	var b strings.Builder
-	used := 0
+	starts = []int{0}
+	used, col := 0, 0
 	for _, s := range segs {
 		var run strings.Builder
 		for _, r := range s.text {
@@ -237,16 +255,18 @@ func wrapSegments(segs []segment, w int, pad lipgloss.Style) []string {
 			if used+rw > w {
 				b.WriteString(s.st.Render(run.String()))
 				rows = append(rows, fit(b.String(), w, pad))
+				starts = append(starts, col)
 				b.Reset()
 				run.Reset()
 				used = 0
 			}
 			run.WriteRune(r)
 			used += rw
+			col += rw
 		}
 		b.WriteString(s.st.Render(run.String()))
 	}
-	return append(rows, fit(b.String(), w, pad))
+	return append(rows, fit(b.String(), w, pad)), starts
 }
 
 // markdownStyle is glamour's dark style with headings restyled in the app's
