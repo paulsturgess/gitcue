@@ -13,7 +13,7 @@ import (
 	"github.com/paulsturgess/gitcue/internal/ui"
 )
 
-// version is set at release time by GoReleaser.
+// version is set at build time via -ldflags (see ./build).
 var version = "dev"
 
 const usage = `gitcue: review, stage and commit changes.

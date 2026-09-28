@@ -29,14 +29,6 @@ Deliberately out of scope: push/pull, merging, rebasing, branch switching.
 
 ## Install
 
-### Homebrew (macOS, Linux, WSL)
-
-```sh
-brew install paulsturgess/tap/gitcue
-```
-
-### From source
-
 Needs Go 1.25+.
 
 ```sh
@@ -45,8 +37,8 @@ go install github.com/paulsturgess/gitcue@latest
 
 ## Usage
 
-Run `gitcue` inside a git repository. The Homebrew install also adds a
-`git-cue` link, so `git cue` works too.
+Run `gitcue` inside a git repository. `./build` also adds a `git-cue` link,
+so `git cue` works too.
 
 | Where | Key | Action |
 |---|---|---|
@@ -84,23 +76,4 @@ toggled as a whole.
 go test ./...
 go run .
 ./build        # install to ~/.local/bin/gitcue (and git-cue)
-```
-
-### Releasing
-
-Pushing a `v*` tag runs GoReleaser, which attaches Linux and macOS binaries
-(amd64 + arm64) to a GitHub release and updates the Homebrew formula.
-
-One-time setup:
-
-1. Create an empty public repo `paulsturgess/homebrew-tap`.
-2. Create a fine-grained GitHub token with **Contents: read and write** on
-   that repo, and add it to this repo's Actions secrets as
-   `HOMEBREW_TAP_GITHUB_TOKEN`.
-
-Then:
-
-```sh
-git tag v0.1.0
-git push origin v0.1.0
 ```
