@@ -135,23 +135,22 @@ func runeCells(r rune, col int) int {
 // diffTextX is the screen x where the diff's code starts, after the line
 // numbers and the +/- sign.
 func (m *Model) diffTextX() int {
-	x := m.gutterWidth() + 3
-	if !m.fullscreen {
-		x += m.leftWidth() + 1
-	}
-	return x
+	dx, _, _ := m.diffRect()
+	return dx + m.gutterWidth() + 3
 }
 
-// diffSelectPos is the text position under the pointer while selecting in
-// the diff. Dragging past the top or bottom of the pane scrolls it.
-func (m *Model) diffSelectPos(x, body int) textPos {
-	switch i := body - 1; {
+// diffSelectPos is the text position under the pointer at screen (x, y)
+// while selecting in the diff. Dragging past the top or bottom of the pane
+// scrolls it.
+func (m *Model) diffSelectPos(x, y int) textPos {
+	_, dy, _ := m.diffRect()
+	switch i := y - dy - 1; {
 	case i < 0:
 		m.scrollDiff(-1)
 	case i >= m.diffHeight():
 		m.scrollDiff(1)
 	}
-	return textPos{m.dragRow(body), x - m.diffTextX()}
+	return textPos{m.dragRow(y), x - m.diffTextX()}
 }
 
 // previewSelectPos is diffSelectPos for the preview.

@@ -17,6 +17,9 @@ changes, stage whole files or individual changes, and commit.
 - **Preview** any text file full screen: Markdown rendered, anything else
   as highlighted source
 - Shows the current **branch**
+- **History**: browse the current branch's commits, newest first, with each
+  commit's message, changed files and diffs. Read-only. Commits that haven't
+  been pushed are marked `↑`, and committing takes you there to see the new one
 - Mouse support: click files, click a line number to toggle that line (or
   drag over line numbers to toggle several), click
   `N unchanged lines` to expand, scroll, and drag over code in the diff or
@@ -42,7 +45,8 @@ so `git cue` works too.
 
 | Where | Key | Action |
 |---|---|---|
-| Anywhere | `space` / `s` | Toggle the selected file (file list) or the line under the cursor (diff) |
+| Anywhere | `1` / `2` | Show the Changes / History tab (or click the tab) |
+| | `space` / `s` | Toggle the selected file (file list) or the line under the cursor (diff) |
 | | `tab` | Switch between the file list and the diff |
 | | `f` | Toggle full-screen diff (hides the file list) |
 | | `[` / `]` | Previous / next file (works in full screen too) |
@@ -65,6 +69,13 @@ SSH it asks the terminal to set the clipboard (OSC 52), which some
 terminals need allowing first (in iTerm2: *Applications in terminal may
 access clipboard*). To select text anywhere else, use your terminal's own
 selection by holding Shift while dragging (Option in iTerm2).
+
+In History the panes are commits, the selected commit's files and the diff,
+left to right: `tab` cycles through them, `enter` / `esc` move right / left,
+and `↑` `↓`, `[` / `]`, `n` / `p`, `e` / `E` and `f` work as in Changes.
+Merge commits are shown against their first parent. A commit counts as
+not pushed when it isn't on the branch's upstream or, for a branch without
+one, on any remote branch.
 
 In the file list, `space` on a partly staged file stages the rest of it, and on
 a fully staged file unstages it. Deleted, renamed and binary files can only be

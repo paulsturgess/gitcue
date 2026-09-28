@@ -10,10 +10,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.clampCursor()
 		m.ensureListVisible()
+		m.ensureCommitVisible()
+		m.ensureCommitFileVisible()
 		return m, nil
 	case tea.FocusMsg:
 		if !m.committing {
-			m.refresh()
+			m.refreshTab()
 		}
 		return m, nil
 	case tea.KeyMsg:
@@ -30,9 +32,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.leaveCommit()
 			}
 			m.handleMouse(tea.MouseEvent(msg))
+		case m.confirmQuit:
+		case msg.Y == 0 && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
+			if t, ok := m.tabAt(msg.X); ok {
+				m.showTab(t)
+			}
 		case m.previewing:
 			m.handlePreviewMouse(tea.MouseEvent(msg))
-		case !m.confirmQuit:
+		default:
 			m.handleMouse(tea.MouseEvent(msg))
 		}
 		return m, nil
@@ -60,6 +67,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	inDiff := m.focus == diffPane
+	history := m.tab == historyTab
 	switch msg.String() {
 	case "ctrl+c":
 		return tea.Quit
@@ -70,6 +78,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		return tea.Quit
+	case "1":
+		m.showChanges()
+	case "2":
+		m.showHistory()
 	case "f":
 		m.fullscreen = !m.fullscreen
 		m.focus = diffPane
@@ -80,33 +92,41 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		if msg.String() == "[" {
 			d = -1
 		}
-		if len(m.files) > 0 {
+		switch {
+		case history:
+			m.selectCommitFile(m.commitFileSel + d)
+		case len(m.files) > 0:
 			m.selectEntry(min(max(m.sel+d, 0), len(m.files)-1))
 		}
 		m.focus = diffPane
-	case "tab", "shift+tab":
-		if inDiff {
-			m.focus = filesPane
-			m.fullscreen = false
-		} else {
-			m.focus = diffPane
-		}
+	case "tab":
+		m.focusStep(1, true)
+	case "shift+tab":
+		m.focusStep(-1, true)
 	case "enter", "right", "l":
-		m.focus = diffPane
+		m.focusStep(1, false)
 	case "esc", "left", "h":
-		m.focus = filesPane
+		m.focusStep(-1, false)
 		m.fullscreen = false
 	case "r":
-		m.refresh()
+		m.refreshTab()
 		m.setMsg("Refreshed.")
 	case "o":
+		if history {
+			m.setErrText("Previews are only available in Changes.")
+			return nil
+		}
 		m.openPreview()
 	case "c":
+		m.showChanges()
 		return m.startCommit()
 	case " ", "s":
-		if inDiff {
+		switch {
+		case history:
+			m.setErrText("History is read-only. Press 1 to stage changes.")
+		case inDiff:
 			m.toggleLine(m.cursor)
-		} else {
+		default:
 			m.toggleFile()
 		}
 	case "e", "E":
@@ -139,7 +159,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 // and moving between files.
 func (m *Model) handlePreviewKey(msg tea.KeyMsg) bool {
 	switch msg.String() {
-	case "q", "ctrl+c", "r", "[", "]":
+	case "q", "ctrl+c", "r", "[", "]", "1", "2":
 		return false
 	case "o", " ", "esc":
 		m.closePreview()
@@ -187,11 +207,14 @@ func (m *Model) handlePreviewMouse(ev tea.MouseEvent) {
 }
 
 func (m *Model) move(d int) {
-	if m.focus == diffPane {
+	switch {
+	case m.focus == diffPane:
 		m.moveCursor(d)
-		return
-	}
-	if len(m.files) > 0 {
+	case m.focus == commitsPane:
+		m.selectCommit(m.commitSel + d)
+	case m.tab == historyTab:
+		m.selectCommitFile(m.commitFileSel + d)
+	case len(m.files) > 0:
 		m.selectEntry(min(max(m.sel+d, 0), len(m.files)-1))
 	}
 }
@@ -200,28 +223,34 @@ func (m *Model) handleMouse(ev tea.MouseEvent) {
 	lw := m.leftWidth()
 	inFiles := ev.X < lw
 	body := ev.Y - 1 // first body line is y=1, below the header
+	dx, dy, _ := m.diffRect()
 	switch {
 	case ev.Button == tea.MouseButtonWheelUp || ev.Button == tea.MouseButtonWheelDown:
 		d := 3
 		if ev.Button == tea.MouseButtonWheelUp {
 			d = -3
 		}
-		if inFiles {
-			h := m.bodyHeight()
-			m.listOffset = min(max(m.listOffset+d, 0), max(len(m.items)-h, 0))
-		} else {
+		switch {
+		case ev.X >= dx && ev.Y >= dy:
 			m.scrollDiff(d)
+		case m.tab == historyTab && inFiles:
+			m.scrollCommits(d)
+		case m.tab == historyTab:
+			m.scrollCommitFiles(d)
+		default:
+			h := m.bodyHeight()
+			m.listOffset = min(max(m.listOffset+d, 0), max(len(m.files)-h, 0))
 		}
 	case m.dragging && ev.Action == tea.MouseActionMotion:
-		m.dragTo = m.dragRow(body)
+		m.dragTo = m.dragRow(ev.Y)
 		m.cursor = m.dragTo
 		m.clampCursor()
 	case m.dragging && ev.Action == tea.MouseActionRelease:
 		m.dragging = false
-		m.toggleRange(m.dragFrom, m.dragRow(body))
+		m.toggleRange(m.dragFrom, m.dragRow(ev.Y))
 	case m.selecting && ev.Action == tea.MouseActionMotion:
 		m.selMoved = true
-		m.selTo = m.diffSelectPos(ev.X, body)
+		m.selTo = m.diffSelectPos(ev.X, ev.Y)
 	case m.selecting && ev.Action == tea.MouseActionRelease:
 		m.selecting = false
 		if m.selMoved {
@@ -233,31 +262,29 @@ func (m *Model) handleMouse(ev tea.MouseEvent) {
 		if body < 0 || body >= m.bodyHeight() {
 			return
 		}
-		if inFiles {
-			i := m.listOffset + body
-			if i < len(m.items) && m.items[i].entry >= 0 {
+		if m.tab == historyTab && m.clickHistoryList(ev.X, ev.Y) {
+			return
+		}
+		if m.tab == changesTab && inFiles {
+			if i := m.listOffset + body; i < len(m.files) {
 				m.focus = filesPane
-				m.selectEntry(m.items[i].entry)
+				m.selectEntry(i)
 			}
 			return
 		}
-		if (!m.fullscreen && ev.X == lw) || body == 0 { // divider or diff title line
+		if ev.X < dx || ev.Y <= dy { // divider or diff title line
 			return
 		}
-		i := m.offset + body - 1
+		i := m.offset + ev.Y - dy - 1
 		if i >= len(m.rows) {
 			return
 		}
 		m.focus = diffPane
 		m.cursor = i
-		x0 := 0 // x where the diff pane starts
-		if !m.fullscreen {
-			x0 = lw + 1
-		}
 		switch {
 		case m.rows[i].kind == expanderRow:
 			m.expand(m.rows[i].gap, false)
-		case isChange(m.rows[i]) && ev.X-x0 < m.gutterWidth():
+		case m.tab == changesTab && isChange(m.rows[i]) && ev.X-dx < m.gutterWidth():
 			// Pressing a changed line's number starts a selection; releasing
 			// toggles every line dragged over (or just this one for a click),
 			// like GitHub Desktop.
@@ -339,10 +366,11 @@ func (m *Model) forwardToInput(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// dragRow is the diff row under body line y during a drag, clamped to the
+// dragRow is the diff row under screen line y during a drag, clamped to the
 // rows on screen when the pointer leaves the pane.
-func (m *Model) dragRow(body int) int {
-	i := m.offset + body - 1 // body line 0 is the diff title
+func (m *Model) dragRow(y int) int {
+	_, dy, _ := m.diffRect()
+	i := m.offset + y - dy - 1 // line dy is the diff title
 	last := min(m.offset+m.diffHeight(), len(m.rows)) - 1
 	return min(max(i, m.offset), last)
 }

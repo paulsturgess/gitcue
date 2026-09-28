@@ -18,6 +18,18 @@ func (m *Model) View() string {
 	if m.width == 0 || m.height == 0 {
 		return ""
 	}
+	lines := make([]string, 0, m.height)
+	lines = append(lines, m.viewHeader())
+	if m.tab == historyTab {
+		lines = append(lines, m.viewHistory()...)
+	} else {
+		lines = append(lines, m.viewChanges()...)
+	}
+	lines = append(lines, m.viewStatus())
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) viewChanges() []string {
 	lw := m.leftWidth()
 	dw := m.width
 	bh := m.bodyHeight()
@@ -35,19 +47,16 @@ func (m *Model) View() string {
 		right = m.viewDiff(dw, bh)
 	}
 
-	lines := make([]string, 0, m.height)
-	lines = append(lines, m.viewHeader())
 	if m.fullscreen {
-		lines = append(lines, right...)
-	} else {
-		left := m.viewFiles(lw, bh)
-		sep := sepStyle.Render("│")
-		for i := 0; i < bh; i++ {
-			lines = append(lines, left[i]+sep+right[i])
-		}
+		return right
 	}
-	lines = append(lines, m.viewStatus())
-	return strings.Join(lines, "\n")
+	lines := make([]string, 0, bh)
+	left := m.viewFiles(lw, bh)
+	sep := sepStyle.Render("│")
+	for i := 0; i < bh; i++ {
+		lines = append(lines, left[i]+sep+right[i])
+	}
+	return lines
 }
 
 // fit truncates or pads a (possibly styled) string to exactly w cells,
@@ -72,8 +81,49 @@ func fill(lines []string, w, h int) []string {
 	return lines[:h]
 }
 
+// tabLabels are the header's tabs, in tab order, with what's in each.
+func (m *Model) tabLabels() []string {
+	changes, history := "Changes", "History"
+	if n := len(m.files); n > 0 {
+		changes += fmt.Sprintf(" %d", n)
+	}
+	if n := len(m.unpushed); n > 0 {
+		history += fmt.Sprintf(" ↑%d", n)
+	}
+	return []string{changes, history}
+}
+
+// tabWidths splits the side list's width between the tabs, so they sit
+// above it.
+func (m *Model) tabWidths() []int {
+	w := m.sideWidth()
+	return []int{w / 2, w - w/2}
+}
+
+// tabAt returns the tab whose header label is at x.
+func (m *Model) tabAt(x int) (tab, bool) {
+	pos := 0
+	for i, w := range m.tabWidths() {
+		if x >= pos && x < pos+w {
+			return tab(i), true
+		}
+		pos += w
+	}
+	return 0, false
+}
+
 func (m *Model) viewHeader() string {
-	left := topBar.Render(" ") + topBar.Bold(true).Render(filepath.Base(m.repo.Root)) +
+	left := ""
+	widths := m.tabWidths()
+	for i, l := range m.tabLabels() {
+		st := topBar.Foreground(muted)
+		if tab(i) == m.tab {
+			st = topBar.Background(selBg).Foreground(white).Bold(true)
+		}
+		left += st.Width(widths[i]).Align(lipgloss.Center).Render(ansi.Truncate(l, widths[i], ""))
+	}
+	// The repo and branch sit above the pane right of the list.
+	left += topBar.Render("  ") + topBar.Bold(true).Render(filepath.Base(m.repo.Root)) +
 		topBar.Foreground(muted).Render(" on ") + branchSt.Render(m.branch)
 	right := appNameSt.Render("gitcue ")
 	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)
@@ -116,6 +166,22 @@ func (m *Model) viewStatus() string {
 			keys = append(keys, mode)
 		}
 		keys = append(keys, [][2]string{{"drag", "copy"}, {"o/esc", "close preview"}, {"[ ]", "prev/next file"}, {"q", "quit"}}...)
+	case m.tab == historyTab && m.focus == diffPane:
+		screen := [2]string{"f", "full screen"}
+		if m.fullscreen {
+			screen = [2]string{"f/esc", "exit full screen"}
+		}
+		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, screen, {"[ ]", "prev/next file"}}
+		if !m.fullscreen {
+			keys = append(keys, [2]string{"esc", "files"})
+		}
+		keys = append(keys, [][2]string{{"1", "changes"}, {"q", "quit"}}...)
+	case m.tab == historyTab && m.focus == filesPane:
+		keys = [][2]string{{"↑↓", "select file"}, {"enter", "view diff"}, {"esc", "commits"},
+			{"f", "full screen"}, {"1", "changes"}, {"q", "quit"}}
+	case m.tab == historyTab:
+		keys = [][2]string{{"↑↓", "select commit"}, {"enter", "files"}, {"tab", "next pane"},
+			{"f", "full screen"}, {"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}
 	case m.focus == diffPane:
 		screen := [2]string{"f", "full screen"}
 		if m.fullscreen {
@@ -128,7 +194,7 @@ func (m *Model) viewStatus() string {
 		if m.canPreview() {
 			keys = append(keys, [2]string{"o", "open"})
 		}
-		keys = append(keys, [][2]string{{"f", "full screen"}, {"c", "commit"}, {"r", "refresh"}, {"q", "quit"}}...)
+		keys = append(keys, [][2]string{{"f", "full screen"}, {"c", "commit"}, {"2", "history"}, {"r", "refresh"}, {"q", "quit"}}...)
 	}
 	var b strings.Builder
 	b.WriteString(bar.Render(" "))
@@ -143,26 +209,18 @@ func (m *Model) viewStatus() string {
 
 func (m *Model) viewFiles(w, h int) []string {
 	var lines []string
-	if len(m.items) == 0 {
+	if len(m.files) == 0 {
 		lines = append(lines, fit(dimStyle.Render(" No changes"), w, base))
 	}
-	end := min(m.listOffset+h, len(m.items))
-	for _, it := range m.items[m.listOffset:end] {
-		if it.entry < 0 {
-			heading := fmt.Sprintf("  %d", len(m.files))
-			if n := m.stagedCount(); n > 0 {
-				heading += fmt.Sprintf(" · %d staged", n)
-			}
-			lines = append(lines, fit(sectionSt.Render(" "+it.heading)+dimStyle.Render(heading), w, base))
-			continue
-		}
-		f := m.files[it.entry]
+	end := min(m.listOffset+h, len(m.files))
+	for i := m.listOffset; i < end; i++ {
+		f := m.files[i]
 		code := f.X
 		if f.Untracked || code == '.' {
 			code = f.Y
 		}
 		rowSt, marker := base, " "
-		if it.entry == m.sel {
+		if i == m.sel {
 			rowSt = base.Background(selDimBg)
 			if m.focus == filesPane {
 				rowSt, marker = base.Background(selBg), "▌"
@@ -229,6 +287,9 @@ func (m *Model) viewPreview(w, h int) []string {
 }
 
 func (m *Model) diffTitle(w int) string {
+	if m.tab == historyTab {
+		return m.commitFileTitle(w)
+	}
 	e := m.current()
 	if e == nil {
 		return fit("", w, bar)
@@ -255,21 +316,26 @@ func (m *Model) diffTitle(w int) string {
 		t += bar.Foreground(muted).Render("  new file")
 	}
 	t += bar.Foreground(muted).Render("  " + state)
-	if m.fd != nil {
-		var adds, dels int
-		for _, h := range m.fd.Hunks {
-			for _, l := range h.Lines {
-				switch l.Kind {
-				case diff.Added:
-					adds++
-				case diff.Removed:
-					dels++
-				}
+	return fit(t+m.diffCounts(), w, bar)
+}
+
+// diffCounts is the diff title's count of added and removed lines.
+func (m *Model) diffCounts() string {
+	if m.fd == nil {
+		return ""
+	}
+	var adds, dels int
+	for _, h := range m.fd.Hunks {
+		for _, l := range h.Lines {
+			switch l.Kind {
+			case diff.Added:
+				adds++
+			case diff.Removed:
+				dels++
 			}
 		}
-		t += bar.Foreground(green).Render(fmt.Sprintf("  +%d", adds)) + bar.Foreground(red).Render(fmt.Sprintf(" -%d", dels))
 	}
-	return fit(t, w, bar)
+	return bar.Foreground(green).Render(fmt.Sprintf("  +%d", adds)) + bar.Foreground(red).Render(fmt.Sprintf(" -%d", dels))
 }
 
 func (m *Model) numberWidth() int {

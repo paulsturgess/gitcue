@@ -36,6 +36,7 @@ var (
 	cursorBg  = lipgloss.Color("#1f6feb")
 	selBg     = lipgloss.Color("#1c3151")
 	selDimBg  = lipgloss.Color("#262c36")
+	stripeBg  = lipgloss.Color("#1f252e") // every other commit in History
 	textSelBg = lipgloss.Color("#264f78") // text selected with the mouse
 	errFg     = lipgloss.Color("#ff7b72")
 	branchBg  = lipgloss.Color("#1c2d45")
@@ -46,7 +47,6 @@ var (
 	bar         = lipgloss.NewStyle().Background(barBg).Foreground(fg)
 	dimStyle    = base.Foreground(muted)
 	sepStyle    = base.Foreground(boxBorder)
-	sectionSt   = base.Foreground(muted).Bold(true)
 	topBar      = lipgloss.NewStyle().Background(topBg).Foreground(fg)
 	appNameSt   = topBar.Foreground(accent).Bold(true)
 	branchSt    = lipgloss.NewStyle().Background(branchBg).Foreground(expFg).Padding(0, 1)

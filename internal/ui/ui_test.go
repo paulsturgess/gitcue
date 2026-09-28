@@ -523,9 +523,9 @@ func TestLeaveCommitForFileList(t *testing.T) {
 	key(m, "c")
 	m.title.SetValue("Draft")
 	m.View()
-	for y, it := range m.items {
-		if it.entry >= 0 && m.files[it.entry].Path == "b.txt" {
-			click(m, 2, 1+y-m.listOffset)
+	for i, f := range m.files {
+		if f.Path == "b.txt" {
+			click(m, 2, 1+i-m.listOffset)
 		}
 	}
 	if m.committing || m.focus != filesPane || m.files[m.sel].Path != "b.txt" {

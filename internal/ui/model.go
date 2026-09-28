@@ -25,15 +25,20 @@ const expandStep = 20
 type pane int
 
 const (
-	filesPane pane = iota
+	filesPane pane = iota // the Changes tab's files, or the selected commit's
 	diffPane
+	commitsPane
 )
 
-// listItem is a row in the file pane: a heading or a file.
-type listItem struct {
-	heading string
-	entry   int // index into Model.files, -1 for headings
-}
+type tab int
+
+const (
+	changesTab tab = iota
+	historyTab
+)
+
+// logPage is how many commits of history are loaded at a time.
+const logPage = 200
 
 // commitField is what has focus in the commit form; tab cycles through them.
 type commitField int
@@ -66,27 +71,49 @@ type row struct {
 // reveal records how much of a gap has been expanded, from each end.
 type reveal struct{ top, bottom int }
 
-type Model struct {
-	repo          *git.Repo
-	width, height int
-	focus         pane
-
-	branch     string
-	files      []git.File
-	items      []listItem
-	sel        int // index into files, -1 when there are none
-	listOffset int
-
+// diffState is a diff as shown in the diff pane. Each tab has its own, so
+// switching tabs keeps the place in each.
+type diffState struct {
 	diffPath string
 	diffRaw  string
-	fd       *diff.File // last commit -> working tree: what's displayed
-	sfd      *diff.File // last commit -> index: what's staged
-	ufd      *diff.File // index -> working tree: what isn't
-	newLines []string   // full working-tree file, nil when unavailable
+	fd       *diff.File // what's displayed: in Changes, last commit -> working tree
+	sfd      *diff.File // last commit -> index: what's staged (Changes only)
+	ufd      *diff.File // index -> working tree: what isn't (Changes only)
+	newLines []string   // full new-side file, nil when unavailable
 	reveals  map[int]reveal
 	rows     []row
 	cursor   int
 	offset   int
+}
+
+type Model struct {
+	repo          *git.Repo
+	width, height int
+	tab           tab
+	focus         pane
+
+	branch     string
+	files      []git.File
+	sel        int // index into files, -1 when there are none
+	listOffset int
+
+	*diffState               // the current tab's: changesDiff or historyDiff
+	changesDiff, historyDiff diffState
+
+	// The History tab: the current branch's commits, newest first, and the
+	// files of the selected one.
+	historyLoaded    bool
+	logHead          string // HEAD when commits was loaded
+	commits          []git.Commit
+	moreCommits      bool // commits is a full page, so there may be more
+	unpushed         map[string]bool
+	commitSel        int // index into commits, -1 when there are none
+	commitOffset     int // first commit shown in the list
+	commitFiles      []git.CommitFile
+	commitFileSel    int
+	commitFileOffset int
+	commitAdds       int
+	commitDels       int
 
 	fullscreen bool // diff uses the whole width, file list hidden
 
@@ -144,8 +171,11 @@ func New(repo *git.Repo) *Model {
 	ta.Cursor.Style, ta.Cursor.TextStyle = base, base
 	ta.Blur()
 
-	m := &Model{repo: repo, sel: -1, title: ti, body: ta, reveals: map[int]reveal{}}
+	m := &Model{repo: repo, sel: -1, commitSel: -1, title: ti, body: ta}
+	m.changesDiff.reveals, m.historyDiff.reveals = map[int]reveal{}, map[int]reveal{}
+	m.diffState = &m.changesDiff
 	m.refresh()
+	m.refreshUnpushed()
 	return m
 }
 
@@ -199,14 +229,6 @@ func (m *Model) refresh() {
 		prevPath = f.Path
 	}
 	m.files = files
-
-	m.items = m.items[:0]
-	if len(m.files) > 0 {
-		m.items = append(m.items, listItem{heading: "Changes", entry: -1})
-		for i := range m.files {
-			m.items = append(m.items, listItem{entry: i})
-		}
-	}
 
 	m.sel = -1
 	for i, f := range m.files {
@@ -296,7 +318,11 @@ func splitLines(s string) []string {
 }
 
 // isStaged reports whether a +/- line of the full diff is in the index.
+// History has no index to compare with, so is shown as committed in full.
 func (m *Model) isStaged(l diff.Line) bool {
+	if m.tab == historyTab {
+		return true
+	}
 	switch l.Kind {
 	case diff.Removed:
 		_, _, ok := m.sfd.Find(diff.Removed, l.Old)
@@ -414,12 +440,34 @@ func (m *Model) expandAtCursor(all bool) {
 func (m *Model) bodyHeight() int {
 	return max(1, m.height-1-max(len(m.msgLines()), 1)) // minus header and status
 }
-func (m *Model) diffHeight() int { return max(1, m.bodyHeight()-1) }
-func (m *Model) leftWidth() int {
+func (m *Model) diffHeight() int {
+	_, _, h := m.diffRect()
+	return max(1, h-1)
+}
+
+// diffRect is where the diff pane is on screen: its left edge, its title
+// line and its height including the title.
+func (m *Model) diffRect() (x, y, h int) {
 	switch {
 	case m.fullscreen:
+		return 0, 1, m.bodyHeight()
+	case m.tab == historyTab:
+		dh := len(m.commitDetail(m.historyRightWidth()))
+		return m.leftWidth() + 1 + m.commitFilesWidth() + 1, 1 + dh, max(m.bodyHeight()-dh, 0)
+	}
+	return m.leftWidth() + 1, 1, m.bodyHeight()
+}
+func (m *Model) leftWidth() int {
+	if m.fullscreen {
 		return 0
-	case m.width < 60:
+	}
+	return m.sideWidth()
+}
+
+// sideWidth is the width of the list on the left when it's shown. The
+// header's tabs span it even in full screen, so they don't move.
+func (m *Model) sideWidth() int {
+	if m.width < 60 {
 		return m.width / 3
 	}
 	return min(max(m.width*30/100, 24), 50)
@@ -482,30 +530,15 @@ func (m *Model) selectEntry(i int) {
 	m.loadDiff()
 }
 
-func (m *Model) itemIndexOf(entry int) int {
-	for i, it := range m.items {
-		if it.entry == entry {
-			return i
-		}
-	}
-	return 0
-}
-
 func (m *Model) ensureListVisible() {
 	h := m.bodyHeight()
-	idx := m.itemIndexOf(m.sel)
-	// Keep the heading in view when selecting the first file.
-	top := idx
-	if idx > 0 && m.items[idx-1].entry < 0 {
-		top = idx - 1
+	if m.sel < m.listOffset {
+		m.listOffset = m.sel
 	}
-	if top < m.listOffset {
-		m.listOffset = top
+	if m.sel >= m.listOffset+h {
+		m.listOffset = m.sel - h + 1
 	}
-	if idx >= m.listOffset+h {
-		m.listOffset = idx - h + 1
-	}
-	m.listOffset = min(max(m.listOffset, 0), max(len(m.items)-h, 0))
+	m.listOffset = min(max(m.listOffset, 0), max(len(m.files)-h, 0))
 }
 
 // --- actions ---
@@ -719,6 +752,9 @@ func (m *Model) doCommit() {
 	m.body.Reset()
 	m.setMsg("Committed " + hash + " " + title)
 	m.refresh()
+	// Show the new commit, and that it's waiting to be pushed.
+	m.showHistory()
+	m.selectCommit(0)
 }
 
 // stagedLines counts staged and total +/- lines in the current diff.

@@ -196,17 +196,24 @@ func (r *Repo) DiffHead(f File) (string, error) {
 	}
 	base := "HEAD"
 	if !r.hasHead() {
-		out, err := r.git("", "hash-object", "-t", "tree", os.DevNull)
+		tree, err := r.emptyTree()
 		if err != nil {
 			return "", err
 		}
-		base = strings.TrimSpace(out)
+		base = tree
 	}
 	args := append(append([]string{}, diffConfig...), "diff", "--no-color", "--no-ext-diff", "-U3", "-M", base, "--", f.Path)
 	if f.OrigPath != "" {
 		args = append(args, f.OrigPath)
 	}
 	return r.git("", args...)
+}
+
+// emptyTree returns the hash of the empty tree, to diff against when there's
+// no commit to compare with.
+func (r *Repo) emptyTree() (string, error) {
+	out, err := r.git("", "hash-object", "-t", "tree", os.DevNull)
+	return strings.TrimSpace(out), err
 }
 
 // StageState says how much of a file's change is staged.

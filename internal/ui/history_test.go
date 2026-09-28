@@ -1,0 +1,160 @@
+package ui
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/paulsturgess/gitcue/internal/diff"
+)
+
+// commitAll stages a.txt and commits it through the commit form.
+func commitAll(m *Model, title, body string) {
+	key(m, "s")
+	key(m, "c")
+	m.title.SetValue(title)
+	m.body.SetValue(body)
+	m.doCommit()
+}
+
+func TestCommitOpensHistory(t *testing.T) {
+	m, dir := setup(t)
+	commitAll(m, "Second", "A description\nover two lines.")
+	if m.tab != historyTab || m.focus != commitsPane || m.commitSel != 0 || len(m.commits) != 2 {
+		t.Fatalf("committing should show the new commit in History (tab %v, sel %d, %d commits)", m.tab, m.commitSel, len(m.commits))
+	}
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"Second", "A description", "over two lines.", "1 changed file", "a.txt", "+2 -2"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("History should show %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "not pushed") {
+		t.Error("a repository without remotes has nothing to push")
+	}
+	if !m.rows[rowOf(t, m, diff.Added, "CHANGED")].staged {
+		t.Fatal("committed lines are shown in full colour")
+	}
+
+	key(m, " ")
+	if !m.msgErr || cached(t, dir) != "" {
+		t.Fatal("space in History should explain it's read-only and stage nothing")
+	}
+	dx, dy, _ := m.diffRect()
+	click(m, dx+1, dy+1+rowOf(t, m, diff.Added, "CHANGED")-m.offset)
+	if m.dragging || cached(t, dir) != "" {
+		t.Fatal("clicking a line number in History shouldn't stage it")
+	}
+}
+
+func TestHistoryNavigation(t *testing.T) {
+	m, _ := setup(t)
+	commitAll(m, "Second", "")
+
+	key(m, "j")
+	if m.commitSel != 1 || m.commits[1].Subject != "init" || !m.fd.NewFile {
+		t.Fatal("down should select the first commit, a new a.txt")
+	}
+	for _, want := range []pane{filesPane, diffPane, diffPane} {
+		m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if m.focus != want {
+			t.Fatalf("enter should move right to %v, focus is %v", want, m.focus)
+		}
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if m.focus != commitsPane {
+		t.Fatal("tab from the diff should wrap round to the commits")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.focus != filesPane {
+		t.Fatal("esc from the diff should go back to the files")
+	}
+
+	// Each tab keeps its own diff.
+	key(m, "1")
+	if m.tab != changesTab || m.focus != filesPane || m.rows[0].text != "No changes. Working tree clean." {
+		t.Fatal("1 should show Changes")
+	}
+	key(m, "2")
+	if m.tab != historyTab || m.commitSel != 1 || !m.fd.NewFile {
+		t.Fatal("2 should return to History with the same commit selected")
+	}
+
+	// Mouse: the first commit is at the top of the list.
+	click(m, 3, 1)
+	if m.commitSel != 0 || m.focus != commitsPane {
+		t.Fatalf("clicking the first commit should select it, selected %d", m.commitSel)
+	}
+	click(m, 3, 1+commitLines+1)
+	if m.commitSel != 1 {
+		t.Fatalf("clicking the second commit's author line should select it, selected %d", m.commitSel)
+	}
+	click(m, 2, 0)
+	if m.tab != changesTab {
+		t.Fatal("clicking the Changes tab should show it")
+	}
+	click(m, m.sideWidth()-1, 0)
+	if m.tab != historyTab {
+		t.Fatal("clicking the History tab should show it")
+	}
+}
+
+func TestHistoryDragCopies(t *testing.T) {
+	m, _ := setup(t)
+	commitAll(m, "Second", "")
+	_, dy, _ := m.diffRect()
+	y := dy + 1 + rowOf(t, m, diff.Added, "CHANGED") - m.offset
+	dragTo(m, m.diffTextX(), y, m.diffTextX()+3, y)
+	if copied != "CHAN" {
+		t.Fatalf("copied %q", copied)
+	}
+}
+
+func TestHistoryShowsUnpushed(t *testing.T) {
+	m, dir := setup(t)
+	remote := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "--bare", remote}, {"-C", dir, "remote", "add", "origin", remote}, {"-C", dir, "push", "-q", "-u", "origin", "main"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	commitAll(m, "Second", "")
+	if !m.unpushed[m.commits[0].Hash] || m.unpushed[m.commits[1].Hash] {
+		t.Fatalf("only the new commit is unpushed: %v", m.unpushed)
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "History ↑1") || !strings.Contains(view, "↑ Test") {
+		t.Fatalf("History should mark the unpushed commit:\n%s", view)
+	}
+
+	if out, err := exec.Command("git", "-C", dir, "push", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	m.Update(tea.FocusMsg{})
+	if len(m.unpushed) != 0 {
+		t.Fatal("pushing elsewhere should clear the mark on refresh")
+	}
+}
+
+func TestAgo(t *testing.T) {
+	now := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{10 * time.Second, "just now"},
+		{time.Minute, "1 minute ago"},
+		{2 * time.Hour, "2 hours ago"},
+		{3 * 24 * time.Hour, "3 days ago"},
+		{65 * 24 * time.Hour, "2 months ago"},
+		{800 * 24 * time.Hour, "2 years ago"},
+	} {
+		if got := ago(now.Add(-c.d), now); got != c.want {
+			t.Errorf("ago(%v) = %q, want %q", c.d, got, c.want)
+		}
+	}
+}
