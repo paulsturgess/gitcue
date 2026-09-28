@@ -432,8 +432,12 @@ func (m *Model) viewCommit(w, h int) []string {
 	}
 	left, bw := m.commitButtonX(w)
 	pad := strings.Repeat(" ", bw)
-	for _, l := range []string{pad, m.commitButtonLabel(), pad} {
-		lines = append(lines, fit(base.Render(strings.Repeat(" ", left))+button.Render(l), w, base))
+	for i, l := range []string{pad, m.commitButtonLabel(), pad} {
+		lead := base.Render(strings.Repeat(" ", left))
+		if i == 1 {
+			lead = m.unstagedWarning(left)
+		}
+		lines = append(lines, fit(lead+button.Render(l), w, base))
 	}
 
 	if len(errLines) > 0 {
@@ -443,6 +447,17 @@ func (m *Model) viewCommit(w, h int) []string {
 		}
 	}
 	return fill(lines, w, h)
+}
+
+// unstagedWarning fills the w cells left of the commit button, flagging
+// files that won't be fully committed so one isn't missed by accident.
+func (m *Model) unstagedWarning(w int) string {
+	n := m.notFullyStagedCount()
+	text := fmt.Sprintf("⚠ %d file%s not fully staged  ", n, plural(n))
+	if n == 0 || ansi.StringWidth(text)+2 > w {
+		return base.Render(strings.Repeat(" ", w))
+	}
+	return base.Render(strings.Repeat(" ", w-ansi.StringWidth(text))) + base.Foreground(yellow).Render(text)
 }
 
 func (m *Model) commitButtonLabel() string {

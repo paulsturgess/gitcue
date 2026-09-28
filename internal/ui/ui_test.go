@@ -497,6 +497,55 @@ func TestClickCommitButton(t *testing.T) {
 	}
 }
 
+func TestUnstagedWarning(t *testing.T) {
+	m, dir := setup(t)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644)
+	m.refresh()
+	m.Update(tea.KeyMsg{Type: tea.KeySpace}) // stage a.txt, leaving b.txt out
+	key(m, "c")
+	if !strings.Contains(ansi.Strip(m.View()), "1 file not fully staged") {
+		t.Fatal("the commit form should warn about b.txt")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	key(m, "]")
+	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	key(m, "c")
+	if strings.Contains(ansi.Strip(m.View()), "not fully staged") {
+		t.Fatal("no warning once everything is staged")
+	}
+}
+
+func TestLeaveCommitForFileList(t *testing.T) {
+	m, dir := setup(t)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644)
+	m.refresh()
+	m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	key(m, "c")
+	m.title.SetValue("Draft")
+	m.View()
+	for y, it := range m.items {
+		if it.entry >= 0 && m.files[it.entry].Path == "b.txt" {
+			click(m, 2, 1+y-m.listOffset)
+		}
+	}
+	if m.committing || m.focus != filesPane || m.files[m.sel].Path != "b.txt" {
+		t.Fatalf("clicking a file should show its diff (committing %v, focus %v)", m.committing, m.focus)
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "new") {
+		t.Fatal("the diff should be back")
+	}
+
+	key(m, "c")
+	if m.title.Value() != "Draft" {
+		t.Fatalf("the draft should be kept, got %q", m.title.Value())
+	}
+	m.focus = diffPane
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.committing || m.focus != filesPane {
+		t.Fatal("esc should return to the file list")
+	}
+}
+
 func TestCommitButtonDisabledWithoutSummary(t *testing.T) {
 	m, dir := setup(t)
 	press := func(k tea.KeyMsg) { m.Update(k) }

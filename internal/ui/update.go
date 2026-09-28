@@ -23,8 +23,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleKey(msg)
 	case tea.MouseMsg:
 		switch {
-		case m.committing:
+		case m.committing && !m.inFilesPane(msg.X):
 			return m, m.handleCommitMouse(tea.MouseEvent(msg))
+		case m.committing:
+			if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+				m.leaveCommit()
+			}
+			m.handleMouse(tea.MouseEvent(msg))
 		case m.previewing:
 			m.handlePreviewMouse(tea.MouseEvent(msg))
 		case !m.confirmQuit:
@@ -269,9 +274,7 @@ func (m *Model) updateCommit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "esc":
-		m.committing = false
-		m.title.Blur()
-		m.body.Blur()
+		m.leaveCommit()
 		return m, nil
 	case "tab", "shift+tab":
 		step := commitField(1)
@@ -295,6 +298,20 @@ func (m *Model) updateCommit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m.forwardToInput(msg)
+}
+
+// leaveCommit closes the commit form, keeping the draft, and returns to the
+// file list so staging can be fixed up before committing.
+func (m *Model) leaveCommit() {
+	m.committing = false
+	m.title.Blur()
+	m.body.Blur()
+	m.focus = filesPane
+	m.fullscreen = false
+}
+
+func (m *Model) inFilesPane(x int) bool {
+	return !m.fullscreen && x < m.leftWidth()
 }
 
 // focusCommitField moves focus within the commit form.

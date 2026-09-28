@@ -173,6 +173,17 @@ func (m *Model) stagedCount() int {
 	return n
 }
 
+// notFullyStagedCount is the number of files with changes left out of the index.
+func (m *Model) notFullyStagedCount() int {
+	n := 0
+	for _, f := range m.files {
+		if f.State() != git.FullyStaged {
+			n++
+		}
+	}
+	return n
+}
+
 // refresh re-reads git status and the selected file's diff, keeping the
 // selection on the same file (or the same position in the list).
 func (m *Model) refresh() {
