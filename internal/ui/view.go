@@ -165,17 +165,17 @@ func (m *Model) viewStatus() string {
 			}
 			keys = append(keys, mode)
 		}
-		keys = append(keys, [][2]string{{"drag", "copy"}, {"o/esc", "close preview"}, {"[ ]", "prev/next file"}, {"q", "quit"}}...)
+		keys = append(keys, [][2]string{{"drag", "copy"}, {"o/esc", "close preview"}, {"[ ]", "prev/next file"}}...)
 	case m.tab == historyTab && m.focus == diffPane:
 		screen := [2]string{"f", "full screen"}
 		if m.fullscreen {
 			screen = [2]string{"f/esc", "exit full screen"}
 		}
 		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, screen, {"[ ]", "prev/next file"}}
+		keys = append(keys, [2]string{"1", "changes"})
 		if !m.fullscreen {
-			keys = append(keys, [2]string{"esc", "files"})
+			keys = append(keys, [][2]string{{"esc", "files"}, {"q", "quit"}}...)
 		}
-		keys = append(keys, [][2]string{{"1", "changes"}, {"q", "quit"}}...)
 	case m.tab == historyTab && m.focus == filesPane:
 		keys = [][2]string{{"↑↓", "select file"}, {"enter", "view diff"}, {"esc", "commits"},
 			{"f", "full screen"}, {"1", "changes"}, {"q", "quit"}}
@@ -188,7 +188,10 @@ func (m *Model) viewStatus() string {
 			screen = [2]string{"f/esc", "exit full screen"}
 		}
 		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", "toggle line"},
-			{"e/E", "expand"}, screen, {"[ ]", "prev/next file"}, {"c", "commit"}, {"q", "quit"}}
+			{"e/E", "expand"}, screen, {"[ ]", "prev/next file"}, {"c", "commit"}}
+		if !m.fullscreen {
+			keys = append(keys, [2]string{"q", "quit"})
+		}
 	default:
 		keys = [][2]string{{"↑↓", "select"}, {"space", "toggle file"}, {"a", "toggle all"}, {"enter", "view diff"}}
 		if m.canPreview() {

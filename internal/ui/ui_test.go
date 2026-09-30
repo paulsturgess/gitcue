@@ -409,6 +409,12 @@ func TestQuitWithDraftAsks(t *testing.T) {
 		return cmd
 	}
 
+	press("f")
+	if isQuit(press("q")) {
+		t.Fatal("q in full screen should not quit")
+	}
+	press("f")
+
 	// No draft: q quits straight away.
 	if !isQuit(press("q")) {
 		t.Fatal("q without a draft should quit")

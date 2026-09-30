@@ -55,7 +55,7 @@ so `git cue` works too.
 | | `o` | Open the file's working-tree version full screen: Markdown rendered, anything else as highlighted source. `↑` `↓`, `pgup` `pgdown` and `g` `G` scroll, `m` flips a Markdown file between the rendered view and the source, `[` / `]` move to other files, drag copies text, `o`, `space` or `esc` closes it |
 | | `r` | Refresh (also happens automatically when the terminal regains focus) |
 | | `esc` | Back: leave full screen, return to the file list, or cancel the commit dialog |
-| | `q` | Quit (asks first if you have an unfinished commit message; `ctrl+c` always quits immediately) |
+| | `q` | Quit (asks first if you have an unfinished commit message, and does nothing in full screen or a preview; `ctrl+c` always quits immediately) |
 | File list | `↑` `↓` / `j` `k` | Select a file |
 | | `enter` | Move into the diff |
 | Diff | `↑` `↓` / `j` `k` | Move the cursor |

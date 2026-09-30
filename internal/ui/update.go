@@ -72,6 +72,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	case "ctrl+c":
 		return tea.Quit
 	case "q":
+		if m.fullscreen {
+			// Easy to hit by accident while reading a diff.
+			m.setMsg("Leave full screen (f or esc) to quit, or press ctrl+c.")
+			return nil
+		}
 		if m.hasDraft() {
 			// Probably an accident: the draft would be lost.
 			m.confirmQuit = true
