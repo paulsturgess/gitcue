@@ -186,6 +186,23 @@ func TestToggleFile(t *testing.T) {
 	}
 }
 
+func TestToggleAll(t *testing.T) {
+	m, dir := setup(t)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644)
+	m.refresh()
+	key(m, "enter") // works from the diff too
+	m.cursor = rowOf(t, m, diff.Added, "CHANGED")
+	key(m, "s") // a partly staged file still counts as not staged
+	key(m, "a")
+	if n := m.notFullyStagedCount(); n != 0 || len(m.files) != 2 {
+		t.Fatalf("a should stage every file, %d of %d left", n, len(m.files))
+	}
+	key(m, "a")
+	if s := cached(t, dir); s != "" {
+		t.Fatalf("a again should unstage everything:\n%s", s)
+	}
+}
+
 func TestFullscreen(t *testing.T) {
 	m, _ := setup(t)
 	key(m, "f")

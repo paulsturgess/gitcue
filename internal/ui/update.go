@@ -129,6 +129,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		default:
 			m.toggleFile()
 		}
+	case "a":
+		if history {
+			m.setErrText("History is read-only. Press 1 to stage changes.")
+			return nil
+		}
+		m.toggleAll()
 	case "e", "E":
 		m.focus = diffPane
 		m.expandAtCursor(msg.String() == "E")

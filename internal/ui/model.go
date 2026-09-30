@@ -562,6 +562,28 @@ func (m *Model) toggleFile() {
 	m.refresh()
 }
 
+// toggleAll stages every file, or unstages them all if they're all already
+// fully staged.
+func (m *Model) toggleAll() {
+	if len(m.files) == 0 {
+		return
+	}
+	unstage := m.notFullyStagedCount() == 0
+	for _, f := range m.files {
+		var err error
+		if unstage {
+			err = m.repo.UnstageFile(f)
+		} else {
+			err = m.repo.StageFile(f)
+		}
+		if err != nil {
+			m.setErr(err)
+			break
+		}
+	}
+	m.refresh()
+}
+
 func isChange(r row) bool {
 	return r.kind == codeRow && r.hunk >= 0 && (r.line.Kind == diff.Added || r.line.Kind == diff.Removed)
 }

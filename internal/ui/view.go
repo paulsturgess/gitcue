@@ -190,7 +190,7 @@ func (m *Model) viewStatus() string {
 		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", "toggle line"},
 			{"e/E", "expand"}, screen, {"[ ]", "prev/next file"}, {"c", "commit"}, {"q", "quit"}}
 	default:
-		keys = [][2]string{{"↑↓", "select"}, {"space", "toggle file"}, {"enter", "view diff"}}
+		keys = [][2]string{{"↑↓", "select"}, {"space", "toggle file"}, {"a", "toggle all"}, {"enter", "view diff"}}
 		if m.canPreview() {
 			keys = append(keys, [2]string{"o", "open"})
 		}

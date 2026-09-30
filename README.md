@@ -47,6 +47,7 @@ so `git cue` works too.
 |---|---|---|
 | Anywhere | `1` / `2` | Show the Changes / History tab (or click the tab) |
 | | `space` / `s` | Toggle the selected file (file list) or the line under the cursor (diff) |
+| | `a` | Stage every file, or unstage them all if they're all already fully staged |
 | | `tab` | Switch between the file list and the diff |
 | | `f` | Toggle full-screen diff (hides the file list) |
 | | `[` / `]` | Previous / next file (works in full screen too) |
