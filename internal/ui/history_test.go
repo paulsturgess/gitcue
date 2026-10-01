@@ -51,6 +51,37 @@ func TestCommitOpensHistory(t *testing.T) {
 	}
 }
 
+func TestCopyCommitHash(t *testing.T) {
+	m, _ := setup(t)
+	key(m, "y")
+	if !m.msgErr || copied != "" {
+		t.Fatal("y in Changes should explain it's for History and copy nothing")
+	}
+	commitAll(m, "Second", "")
+	key(m, "f")
+	key(m, "y")
+	if want := m.commits[0].Hash; copied != want || len(want) != 40 {
+		t.Fatalf("y should copy the selected commit's full SHA %q, copied %q", want, copied)
+	}
+
+	key(m, "f")
+	m.selectCommit(1)
+	c := m.commits[1]
+	_, dy, _ := m.diffRect()
+	x := m.leftWidth() + 1 + ansi.StringWidth(shaPrefix(&c))
+	click(m, x-1, dy-2)
+	if copied == c.Hash {
+		t.Fatal("clicking just before the SHA shouldn't copy it")
+	}
+	click(m, x, dy-2)
+	if copied != c.Hash {
+		t.Fatalf("clicking the short SHA should copy %q, copied %q", c.Hash, copied)
+	}
+	if !strings.Contains(ansi.Strip(m.View()), c.Short) {
+		t.Fatal("the details should show the short SHA")
+	}
+}
+
 func TestHistoryNavigation(t *testing.T) {
 	m, _ := setup(t)
 	commitAll(m, "Second", "")

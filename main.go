@@ -28,7 +28,7 @@ Diff pane:   ↑↓ move · n/p next/prev change · [ ] prev/next file
              drag over code to copy it
 Anywhere:    1 changes · 2 history · o preview · c commit · r refresh
              esc back · q quit
-History:     tab commits/files/diff · read-only
+History:     tab commits/files/diff · y copy commit sha · read-only
 `
 
 func main() {

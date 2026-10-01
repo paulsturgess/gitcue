@@ -74,6 +74,7 @@ selection by holding Shift while dragging (Option in iTerm2).
 In History the panes are commits, the selected commit's files and the diff,
 left to right: `tab` cycles through them, `enter` / `esc` move right / left,
 and `↑` `↓`, `[` / `]`, `n` / `p`, `e` / `E` and `f` work as in Changes.
+`y`, or clicking the short SHA in the commit's details, copies the full SHA.
 Merge commits are shown against their first parent. A commit counts as
 not pushed when it isn't on the branch's upstream or, for a branch without
 one, on any remote branch.

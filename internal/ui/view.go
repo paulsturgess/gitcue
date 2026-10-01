@@ -171,17 +171,17 @@ func (m *Model) viewStatus() string {
 		if m.fullscreen {
 			screen = [2]string{"f/esc", "exit full screen"}
 		}
-		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, screen, {"[ ]", "prev/next file"}}
+		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, screen, {"[ ]", "prev/next file"}, {"y", "copy sha"}}
 		keys = append(keys, [2]string{"1", "changes"})
 		if !m.fullscreen {
 			keys = append(keys, [][2]string{{"esc", "files"}, {"q", "quit"}}...)
 		}
 	case m.tab == historyTab && m.focus == filesPane:
 		keys = [][2]string{{"↑↓", "select file"}, {"enter", "view diff"}, {"esc", "commits"},
-			{"f", "full screen"}, {"1", "changes"}, {"q", "quit"}}
+			{"f", "full screen"}, {"y", "copy sha"}, {"1", "changes"}, {"q", "quit"}}
 	case m.tab == historyTab:
 		keys = [][2]string{{"↑↓", "select commit"}, {"enter", "files"}, {"tab", "next pane"},
-			{"f", "full screen"}, {"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}
+			{"f", "full screen"}, {"y", "copy sha"}, {"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}
 	case m.focus == diffPane:
 		screen := [2]string{"f", "full screen"}
 		if m.fullscreen {

@@ -149,6 +149,16 @@ func (m *Model) selectCommitFile(i int) {
 	m.loadCommitDiff()
 }
 
+func (m *Model) copyCommitHash() {
+	c := m.currentCommit()
+	if c == nil {
+		m.setErrText("No commit to copy.")
+		return
+	}
+	copyToClipboard(c.Hash)
+	m.setMsg("Copied " + c.Hash + ".")
+}
+
 // loadCommit loads the selected commit's files and the first one's diff.
 func (m *Model) loadCommit() {
 	m.commitFiles, m.commitFileSel, m.commitFileOffset = nil, 0, 0
@@ -303,6 +313,8 @@ func (m *Model) clickHistoryList(x, y int) bool {
 			m.focus = commitsPane
 			m.selectCommit(i)
 		}
+	case m.onCommitSha(x, y):
+		m.copyCommitHash()
 	case x < dx-1 && y > dy:
 		if i := m.commitFileOffset + y - dy - 1; i < len(m.commitFiles) {
 			m.focus = filesPane
@@ -391,7 +403,7 @@ func (m *Model) commitDetail(w int) []string {
 		lines = append(lines, fit(base.Render(" "+l), w, base))
 	}
 
-	meta := dimStyle.Render(" "+cleanText(c.Author)+" · ") + base.Foreground(expFg).Render(c.Short) +
+	meta := dimStyle.Render(shaPrefix(c)) + base.Foreground(expFg).Render(c.Short) +
 		dimStyle.Render(" · "+c.Time.Format("2 Jan 2006 15:04"))
 	if c.Merge() {
 		meta += dimStyle.Render(" · merge, compared with its first parent")
@@ -405,6 +417,21 @@ func (m *Model) commitDetail(w int) []string {
 		meta += base.Render(strings.Repeat(" ", gap)) + stat
 	}
 	return append(lines, fit(meta, w, base), sepStyle.Render(strings.Repeat("─", max(w, 0))))
+}
+
+// shaPrefix is what comes before the short SHA on the commit's details line.
+func shaPrefix(c *git.Commit) string { return " " + cleanText(c.Author) + " · " }
+
+// onCommitSha reports whether (x, y) is over the short SHA in the commit's
+// details.
+func (m *Model) onCommitSha(x, y int) bool {
+	c := m.currentCommit()
+	if c == nil || m.fullscreen {
+		return false
+	}
+	_, dy, _ := m.diffRect()
+	from := m.leftWidth() + 1 + ansi.StringWidth(shaPrefix(c))
+	return y == dy-2 && x >= from && x < from+ansi.StringWidth(c.Short)
 }
 
 func (m *Model) viewCommitFiles(w, h int) []string {

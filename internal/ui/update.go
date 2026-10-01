@@ -122,6 +122,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		m.openPreview()
+	case "y":
+		if !history {
+			m.setErrText("Press 2 for History, then y copies the selected commit's SHA.")
+			return nil
+		}
+		m.copyCommitHash()
 	case "c":
 		m.showChanges()
 		return m.startCommit()
