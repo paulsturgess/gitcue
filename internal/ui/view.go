@@ -173,7 +173,7 @@ func (m *Model) viewStatus() string {
 		}
 		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, screen, {"[ ]", "prev/next file"}}
 		if m.branchView {
-			keys = append(keys, [2]string{"b", "commits"})
+			keys = append(keys, [2]string{"b", "exit branch diff"})
 		} else {
 			keys = append(keys, [2]string{"y", "copy sha"})
 			keys = append(keys, m.branchDiffKey()...)
@@ -184,9 +184,9 @@ func (m *Model) viewStatus() string {
 		}
 	case m.tab == historyTab && m.branchView:
 		keys = [][2]string{{"↑↓", "select file"}, {"f", "full screen"},
-			{"b/esc", "commits"}, {"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}
+			{"b/esc", "exit branch diff"}, {"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}
 	case m.tab == historyTab && m.focus == filesPane:
-		keys = [][2]string{{"↑↓", "select file"}, {"esc", "commits"},
+		keys = [][2]string{{"↑↓", "select file"}, {"esc", "commit list"},
 			{"f", "full screen"}, {"y", "copy sha"}}
 		keys = append(keys, m.branchDiffKey()...)
 		keys = append(keys, [][2]string{{"1", "changes"}, {"q", "quit"}}...)
