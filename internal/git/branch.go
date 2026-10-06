@@ -1,6 +1,7 @@
 package git
 
 import (
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,11 +19,34 @@ type NoBaseError struct{ Reason string }
 
 func (e *NoBaseError) Error() string { return e.Reason }
 
-// BranchBase guesses which branch the current one was made from, since git
-// doesn't record it: the other branch, local or remote, that HEAD is fewest
-// commits ahead of, leaving out branches made from this one. Ties go to the
-// default branch, then to local branches.
+// branchBaseCache is the last BranchBase result, reused until a branch
+// moves: checking that is much quicker than the guess.
+type branchBaseCache struct {
+	refs string // the branches it was worked out from
+	base *BranchBase
+	err  error
+}
+
+// BranchBase guesses the branch the current one was made from, as git doesn't
+// record it: the other branch HEAD is fewest commits ahead of, skipping ones
+// made from this one. Ties go to the default branch, then to local branches.
 func (r *Repo) BranchBase() (*BranchBase, error) {
+	refs, err := r.git("", "for-each-ref", "--format=%(HEAD)%(objectname) %(refname) %(symref) %(upstream)", "refs/heads", "refs/remotes")
+	if err != nil {
+		return nil, err
+	}
+	if r.baseCache.refs == refs && refs != "" {
+		return r.baseCache.base, r.baseCache.err
+	}
+	b, err := r.findBranchBase()
+	var none *NoBaseError
+	if err == nil || errors.As(err, &none) {
+		r.baseCache = branchBaseCache{refs, b, err}
+	}
+	return b, err
+}
+
+func (r *Repo) findBranchBase() (*BranchBase, error) {
 	out, err := r.git("", "branch", "--show-current")
 	cur := strings.TrimSpace(out)
 	if err != nil || cur == "" || !r.hasHead() {

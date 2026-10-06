@@ -85,3 +85,20 @@ func TestBranchBase(t *testing.T) {
 	r.mustGit(t, "switch", "-q", "--detach")
 	noBase(t, r, "detached HEAD")
 }
+
+func TestBranchBaseCached(t *testing.T) {
+	r := newRepo(t)
+	commit(t, r, "a.txt", "one\n", "init")
+	r.mustGit(t, "switch", "-qc", "feature")
+	commit(t, r, "a.txt", "two\n", "f1")
+	first, err := r.BranchBase()
+	if again, _ := r.BranchBase(); err != nil || again != first {
+		t.Fatal("nothing moved, so the base should be reused")
+	}
+	commit(t, r, "a.txt", "three\n", "f2")
+	if b, _ := r.BranchBase(); b == first || len(b.Commits) != 2 {
+		t.Fatalf("a new commit should be counted: %+v", b)
+	}
+	r.mustGit(t, "switch", "-q", "main")
+	noBase(t, r, "switching to main, with no branch moving")
+}

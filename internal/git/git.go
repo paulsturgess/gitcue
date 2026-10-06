@@ -17,6 +17,8 @@ import (
 // Repo is a git working tree.
 type Repo struct {
 	Root string
+
+	baseCache branchBaseCache
 }
 
 // Error is a failed git command. Msg is git's own error output.
