@@ -593,6 +593,9 @@ func (m *Model) toggleAll() {
 	}
 	unstage := m.notFullyStagedCount() == 0
 	for _, f := range m.files {
+		if !unstage && f.State() == git.FullyStaged { // git can't add a staged deletion again
+			continue
+		}
 		var err error
 		if unstage {
 			err = m.repo.UnstageFile(f)

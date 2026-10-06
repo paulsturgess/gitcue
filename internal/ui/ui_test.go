@@ -203,6 +203,17 @@ func TestToggleAll(t *testing.T) {
 	}
 }
 
+func TestToggleAllWithStagedDeletion(t *testing.T) {
+	m, dir := setup(t)
+	commitFile(t, dir, "b.txt", "b\n", "add b")
+	gitIn(t, dir, "rm", "-q", "b.txt")
+	m.refresh()
+	key(m, "a")
+	if m.msgErr || m.notFullyStagedCount() != 0 {
+		t.Fatalf("a should stage the rest alongside the staged deletion: %q", m.msg)
+	}
+}
+
 func TestFullscreen(t *testing.T) {
 	m, _ := setup(t)
 	key(m, "f")
