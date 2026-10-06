@@ -22,6 +22,7 @@ changes, stage whole files or individual changes, and commit.
   been pushed are marked `↑`, and committing takes you there to see the new one
 - **Branch diff**: every commit on the current branch combined into one diff,
   file by file, like a pull request
+- **Unpushed diff**: the changes a push would add, to check them over first
 - Mouse support: click files, click a line number to toggle that line (or
   drag over line numbers to toggle several), click
   `N unchanged lines` to expand, scroll, and drag over code in the diff or
@@ -93,6 +94,13 @@ compared with where it forked from that branch. Its files replace the commit
 list, and the details above the diff say which branch it's compared with.
 `b` or `esc` in the file list goes back to the commits. It isn't available on
 the default branch.
+
+`u` (anywhere, `main` included) shows the unpushed diff in the same way: what
+a push would add to the upstream. Changes from the branch it was made from are
+left out, so after rebasing onto a newer `main` it shows only your new work.
+That needs the rebase to have applied cleanly: if you resolved conflicts with
+`main`, the two can't be told apart and you're told so. A branch that's never
+been pushed is all unpushed. `b` and `u` switch between the two diffs.
 
 In the file list, `space` on a partly staged file stages the rest of it, and on
 a fully staged file unstages it. Deleted, renamed and binary files can only be

@@ -172,28 +172,29 @@ func (m *Model) viewStatus() string {
 			screen = [2]string{"f/esc", "exit full screen"}
 		}
 		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, screen, {"[ ]", "prev/next file"}}
-		if m.branchView {
-			keys = append(keys, [2]string{"b", "exit branch diff"})
+		if m.combining() {
+			keys = append(keys, m.exitCombinedKey(false))
 		} else {
 			keys = append(keys, [2]string{"y", "copy sha"})
-			keys = append(keys, m.branchDiffKey()...)
 		}
+		keys = append(keys, m.combinedKeys()...)
 		keys = append(keys, [2]string{"1", "changes"})
 		if !m.fullscreen {
 			keys = append(keys, [][2]string{{"esc", "files"}, {"q", "quit"}}...)
 		}
-	case m.tab == historyTab && m.branchView:
-		keys = [][2]string{{"↑↓", "select file"}, {"f", "full screen"},
-			{"b/esc", "exit branch diff"}, {"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}
+	case m.tab == historyTab && m.combining():
+		keys = [][2]string{{"↑↓", "select file"}, {"f", "full screen"}, m.exitCombinedKey(true)}
+		keys = append(keys, m.combinedKeys()...)
+		keys = append(keys, [][2]string{{"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}...)
 	case m.tab == historyTab && m.focus == filesPane:
 		keys = [][2]string{{"↑↓", "select file"}, {"esc", "commit list"},
 			{"f", "full screen"}, {"y", "copy sha"}}
-		keys = append(keys, m.branchDiffKey()...)
+		keys = append(keys, m.combinedKeys()...)
 		keys = append(keys, [][2]string{{"1", "changes"}, {"q", "quit"}}...)
 	case m.tab == historyTab:
 		keys = [][2]string{{"↑↓", "select commit"}, {"tab", "next pane"},
 			{"f", "full screen"}, {"y", "copy sha"}}
-		keys = append(keys, m.branchDiffKey()...)
+		keys = append(keys, m.combinedKeys()...)
 		keys = append(keys, [][2]string{{"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}...)
 	case m.focus == diffPane:
 		screen := [2]string{"f", "full screen"}
@@ -202,7 +203,7 @@ func (m *Model) viewStatus() string {
 		}
 		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", "toggle line"},
 			{"e/E", "expand"}, screen, {"[ ]", "prev/next file"}, {"c", "commit"}}
-		keys = append(keys, m.branchDiffKey()...)
+		keys = append(keys, m.combinedKeys()...)
 		if !m.fullscreen {
 			keys = append(keys, [2]string{"q", "quit"})
 		}
@@ -212,7 +213,7 @@ func (m *Model) viewStatus() string {
 			keys = append(keys, [2]string{"o", "open"})
 		}
 		keys = append(keys, [][2]string{{"f", "full screen"}, {"c", "commit"}}...)
-		keys = append(keys, m.branchDiffKey()...)
+		keys = append(keys, m.combinedKeys()...)
 		keys = append(keys, [][2]string{{"2", "history"}, {"r", "refresh"}, {"q", "quit"}}...)
 	}
 	var b strings.Builder
@@ -226,12 +227,29 @@ func (m *Model) viewStatus() string {
 	return fit(b.String(), m.width, bar)
 }
 
-// branchDiffKey is the hint for b, when there's a branch diff to show.
-func (m *Model) branchDiffKey() [][2]string {
-	if m.branchBase == nil {
-		return nil
+// combinedKeys are the hints for the combined diffs there are to show,
+// other than the one showing.
+func (m *Model) combinedKeys() [][2]string {
+	var keys [][2]string
+	if m.branchBase != nil && m.combined != branchCombined {
+		keys = append(keys, [2]string{"b", "branch diff"})
 	}
-	return [][2]string{{"b", "branch diff"}}
+	if len(m.unpushed) > 0 && m.combined != unpushedCombined {
+		keys = append(keys, [2]string{"u", "unpushed diff"})
+	}
+	return keys
+}
+
+// exitCombinedKey is the hint for leaving the combined diff showing.
+func (m *Model) exitCombinedKey(withEsc bool) [2]string {
+	k, name := "b", "branch diff"
+	if m.combined == unpushedCombined {
+		k, name = "u", "unpushed diff"
+	}
+	if withEsc {
+		k += "/esc"
+	}
+	return [2]string{k, "exit " + name}
 }
 
 func (m *Model) viewFiles(w, h int) []string {

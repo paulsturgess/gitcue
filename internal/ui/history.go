@@ -94,8 +94,11 @@ func (m *Model) refreshHistory() {
 	m.branch = m.repo.Branch()
 	m.refreshUnpushed()
 	m.refreshBranchBase()
-	if m.branchBase == nil && m.branchView {
-		m.branchView, m.focus, m.fullscreen = false, commitsPane, false
+	if m.combined == unpushedCombined {
+		m.refreshOutgoing()
+	}
+	if m.combining() && m.combinedCommit() == nil { // gone, after a push say
+		m.combined, m.focus, m.fullscreen = noCombined, commitsPane, false
 	}
 	head := m.repo.Head()
 	if m.historyLoaded && head == m.logHead {
@@ -146,16 +149,41 @@ func (m *Model) currentCommit() *git.Commit {
 	return &m.commits[m.commitSel]
 }
 
-// shownCommit is what History's files and diff are of: the selected commit,
-// or in the branch diff, the branch's commits combined.
-func (m *Model) shownCommit() *git.Commit {
+// refreshOutgoing re-reads what a push would add.
+func (m *Model) refreshOutgoing() {
+	o, err := m.repo.Outgoing()
+	m.outgoing, m.noOutgoing = o, ""
+	var none *git.UnavailableError
 	switch {
-	case !m.branchView:
-		return m.currentCommit()
-	case m.branchBase == nil: // gone since the branch diff was shown
-		return nil
+	case errors.As(err, &none):
+		m.noOutgoing = none.Reason
+	case err != nil:
+		m.setErr(err)
+		m.noOutgoing = err.Error()
 	}
-	return &m.branchBase.Combined
+}
+
+func (m *Model) combining() bool { return m.combined != noCombined }
+
+// shownCommit is what History's files and diff are of: the selected commit,
+// or the commits combined.
+func (m *Model) shownCommit() *git.Commit {
+	if !m.combining() {
+		return m.currentCommit()
+	}
+	return m.combinedCommit()
+}
+
+// combinedCommit is the combined diff being shown, as one commit, or nil
+// when what it combined is gone.
+func (m *Model) combinedCommit() *git.Commit {
+	switch {
+	case m.combined == branchCombined && m.branchBase != nil:
+		return &m.branchBase.Combined
+	case m.combined == unpushedCombined && m.outgoing != nil:
+		return &m.outgoing.Combined
+	}
+	return nil
 }
 
 // commitKey identifies what a commit's diff is between.
@@ -166,11 +194,12 @@ func commitKey(c *git.Commit) string {
 	return c.Hash + " " + strings.Join(c.Parents, " ")
 }
 
-// toggleBranchView switches History between one commit at a time and the
-// branch's commits combined, working out the branch's base afresh.
-func (m *Model) toggleBranchView() {
-	if m.tab == historyTab && m.branchView {
-		m.leaveBranchView()
+// toggleCombined shows the commits v picks out as one diff in History,
+// working them out afresh, or goes back to one commit at a time if they're
+// already shown.
+func (m *Model) toggleCombined(v combinedView) {
+	if m.tab == historyTab && m.combined == v {
+		m.leaveCombined()
 		return
 	}
 	if m.tab == historyTab {
@@ -178,17 +207,22 @@ func (m *Model) toggleBranchView() {
 	} else {
 		m.refreshBranchBase()
 	}
-	if m.branchBase == nil {
-		m.setErrText(m.noBranchBase)
+	why := m.noBranchBase
+	if v == unpushedCombined {
+		m.refreshOutgoing()
+		why = m.noOutgoing
+	}
+	if why != "" {
+		m.setErrText(why)
 		return
 	}
 	m.showHistory()
-	m.branchView, m.focus, m.fullscreen = true, filesPane, false
+	m.combined, m.focus, m.fullscreen = v, filesPane, false
 	m.loadCommit()
 }
 
-func (m *Model) leaveBranchView() {
-	m.branchView, m.focus, m.fullscreen = false, commitsPane, false
+func (m *Model) leaveCombined() {
+	m.combined, m.focus, m.fullscreen = noCombined, commitsPane, false
 	m.loadCommit()
 }
 
@@ -220,8 +254,8 @@ func (m *Model) selectCommitFile(i int) {
 }
 
 func (m *Model) copyCommitHash() {
-	if m.branchView {
-		m.setErrText("The branch diff combines several commits: press b to pick one and copy its SHA.")
+	if m.combining() {
+		m.setErrText("This diff combines several commits: press esc to pick one and copy its SHA.")
 		return
 	}
 	c := m.currentCommit()
@@ -264,8 +298,8 @@ func (m *Model) loadCommitDiff() {
 	case c == nil:
 		info("No commits yet.")
 		return
-	case f == nil && m.branchView:
-		info("The branch's commits cancel each other out: no files changed.")
+	case f == nil && m.combining():
+		info("These commits cancel each other out: no files changed.")
 		return
 	case f == nil:
 		info("This commit doesn't change any files.")
@@ -299,7 +333,7 @@ func (m *Model) commitRows() int { return max(m.bodyHeight()/commitLines, 1) }
 
 // commitFileRows is how many files fit in the commit's file list.
 func (m *Model) commitFileRows() int {
-	if m.branchView { // the files take the commits' place, under their title
+	if m.combining() { // the files take the commits' place, under their title
 		return max(m.bodyHeight()-1, 1)
 	}
 	_, _, h := m.diffRect()
@@ -353,7 +387,7 @@ func (m *Model) commitFilesWidth() int {
 
 // panes lists the current tab's panes, left to right.
 func (m *Model) panes() []pane {
-	if m.tab == historyTab && !m.branchView {
+	if m.tab == historyTab && !m.combining() {
 		return []pane{commitsPane, filesPane, diffPane}
 	}
 	return []pane{filesPane, diffPane}
@@ -389,7 +423,7 @@ func (m *Model) clickHistoryList(x, y int) bool {
 	lw := m.leftWidth()
 	dx, dy, _ := m.diffRect()
 	switch {
-	case m.branchView && x < lw:
+	case m.combining() && x < lw:
 		if i := m.commitFileOffset + y - 2; y > 1 && i < len(m.commitFiles) { // below the files' title
 			m.focus = filesPane
 			m.selectCommitFile(i)
@@ -423,7 +457,7 @@ func (m *Model) viewHistory() []string {
 	below := max(bh-len(right), 0)
 	sep := sepStyle.Render("│")
 	var left []string
-	if m.branchView {
+	if m.combining() {
 		left = m.viewCommitFiles(lw, bh)
 		right = append(right, m.viewDiff(rw, below)...)
 	} else {
@@ -478,8 +512,8 @@ func (m *Model) viewCommits(w, h int) []string {
 // commitDetail is the selected commit's subject, description and details,
 // shown above its files.
 func (m *Model) commitDetail(w int) []string {
-	if m.branchView {
-		return m.branchDetail(w)
+	if m.combining() {
+		return m.combinedDetail(w)
 	}
 	c := m.currentCommit()
 	if c == nil {
@@ -513,12 +547,32 @@ func (m *Model) commitDetail(w int) []string {
 	return append(lines, m.withStat(meta, w), sepStyle.Render(strings.Repeat("─", max(w, 0))))
 }
 
-// branchDetail is what the branch diff is of, shown above it.
-func (m *Model) branchDetail(w int) []string {
-	n := len(m.branchBase.Commits)
-	title := base.Bold(true).Render(fmt.Sprintf(" %d commit%s on ", n, plural(n))) +
+// combinedDetail is what the combined diff is of, shown above it.
+func (m *Model) combinedDetail(w int) []string {
+	name := base.Foreground(expFg).Render
+	var n int
+	var what, meta string
+	switch {
+	case m.combined == branchCombined && m.branchBase != nil:
+		n, what = len(m.branchBase.Commits), "commit"
+		meta = dimStyle.Render(" Compared with where it forked from ") + name(m.branchBase.Name)
+	case m.combined == unpushedCombined && m.outgoing != nil:
+		n, what = len(m.unpushed), "unpushed commit"
+		o := m.outgoing
+		switch {
+		case o.Upstream == "":
+			meta = dimStyle.Render(" Never pushed: compared with where it forked from ") + name(o.Base)
+		case o.Base == "":
+			meta = dimStyle.Render(" Compared with ") + name(o.Upstream)
+		default:
+			meta = dimStyle.Render(" Compared with ") + name(o.Upstream) +
+				dimStyle.Render(", leaving out changes from ") + name(o.Base)
+		}
+	default:
+		return nil
+	}
+	title := base.Bold(true).Render(fmt.Sprintf(" %d %s%s on ", n, what, plural(n))) +
 		base.Bold(true).Foreground(expFg).Render(m.branch) + base.Bold(true).Render(" combined")
-	meta := dimStyle.Render(" Compared with where it forked from ") + base.Foreground(expFg).Render(m.branchBase.Name)
 	return []string{fit(title, w, base), m.withStat(meta, w), sepStyle.Render(strings.Repeat("─", max(w, 0)))}
 }
 
@@ -540,7 +594,7 @@ func shaPrefix(c *git.Commit) string { return " " + cleanText(c.Author) + " · "
 // details.
 func (m *Model) onCommitSha(x, y int) bool {
 	c := m.currentCommit()
-	if c == nil || m.fullscreen || m.branchView {
+	if c == nil || m.fullscreen || m.combining() {
 		return false
 	}
 	_, dy, _ := m.diffRect()
@@ -581,9 +635,12 @@ func (m *Model) commitFileTitle(w int) string {
 	t := ""
 	if m.fullscreen { // the lists are hidden, so show where we are
 		t = bar.Foreground(muted).Render(fmt.Sprintf(" %d/%d", m.commitFileSel+1, len(m.commitFiles)))
-		if m.branchView {
-			t += bar.Foreground(expFg).Render(" since " + m.branchBase.Name)
-		} else if c := m.currentCommit(); c != nil {
+		switch c := m.currentCommit(); {
+		case m.combined == branchCombined:
+			t += bar.Foreground(expFg).Render(" branch")
+		case m.combined == unpushedCombined:
+			t += bar.Foreground(expFg).Render(" unpushed")
+		case c != nil:
 			t += bar.Foreground(expFg).Render(" " + c.Short)
 		}
 	}

@@ -37,6 +37,15 @@ const (
 	historyTab
 )
 
+// combinedView is which commits History shows as one diff, if any.
+type combinedView int
+
+const (
+	noCombined       combinedView = iota
+	branchCombined                // every commit on the branch
+	unpushedCombined              // what a push would add
+)
+
 // logPage is how many commits of history are loaded at a time.
 const logPage = 200
 
@@ -109,10 +118,12 @@ type Model struct {
 	unpushed         map[string]bool
 	branchBase       *git.BranchBase // nil when HEAD has no branch commits of its own
 	noBranchBase     string          // why branchBase is nil
-	branchView       bool            // showing the branch's commits combined, not one commit
-	shownKey         string          // commitKey of what commitFiles were loaded from
-	commitSel        int             // index into commits, -1 when there are none
-	commitOffset     int             // first commit shown in the list
+	combined         combinedView
+	outgoing         *git.Outgoing // what a push would add, loaded for the unpushed diff
+	noOutgoing       string        // why outgoing is nil
+	shownKey         string        // commitKey of what commitFiles were loaded from
+	commitSel        int           // index into commits, -1 when there are none
+	commitOffset     int           // first commit shown in the list
 	commitFiles      []git.CommitFile
 	commitFileSel    int
 	commitFileOffset int
@@ -459,7 +470,7 @@ func (m *Model) diffRect() (x, y, h int) {
 	case m.tab == historyTab:
 		dh := len(m.commitDetail(m.historyRightWidth()))
 		x := m.leftWidth() + 1
-		if !m.branchView {
+		if !m.combining() {
 			x += m.commitFilesWidth() + 1
 		}
 		return x, 1 + dh, max(m.bodyHeight()-dh, 0)
