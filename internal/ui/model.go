@@ -200,7 +200,7 @@ func New(repo *git.Repo) *Model {
 	ta.Cursor.Style, ta.Cursor.TextStyle = base, base
 	ta.Blur()
 
-	m := &Model{repo: repo, sel: -1, commitSel: -1, title: ti, body: ta}
+	m := &Model{repo: repo, sel: -1, commitSel: -1, title: ti, body: ta, withUncommitted: true}
 	m.changesDiff.reveals, m.historyDiff.reveals = map[int]reveal{}, map[int]reveal{}
 	m.diffState = &m.changesDiff
 	m.refresh()

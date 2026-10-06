@@ -91,10 +91,10 @@ ahead of, leaving out branches made from it.
 
 The Branch tab (`3`) shows the branch diff: all the branch's commits combined,
 compared with where it forked from that branch, with its files on the left and
-the details above the diff saying which branch it's compared with. It shows
-only what's committed, and says so when you have uncommitted changes: `w` adds
-them, staged or not, untracked files included, and `w` again takes them out.
-Your staging is left as it is. On the default branch the tab is dimmed and
+the details above the diff saying which branch it's compared with. It includes
+your uncommitted changes, staged or not, untracked files included, and says
+so: `w` leaves them out to show only what's committed, and `w` again puts them
+back. Your staging is left as it is. On the default branch the tab is dimmed and
 says why there's nothing to show.
 
 The Unpushed tab (`2`) shows the unpushed diff in the same way, on any branch,

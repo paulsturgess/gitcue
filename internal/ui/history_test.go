@@ -315,16 +315,11 @@ func TestBranchDiffTab(t *testing.T) {
 			t.Errorf("the header should show %q: %q", want, header)
 		}
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "Uncommitted changes not included") {
-		t.Errorf("the staged removal of b.txt isn't in the branch diff, so it should say so:\n%s", view)
-	}
-
-	if !strings.Contains(ansi.Strip(m.viewKeys()), "w include uncommitted") {
-		t.Errorf("w should be offered while there are uncommitted changes: %q", ansi.Strip(m.viewKeys()))
-	}
-	key(m, "w")
 	if len(m.commitFiles) != 0 || !strings.Contains(ansi.Strip(m.View()), "Including uncommitted changes") {
-		t.Fatalf("with the removal included, the branch adds nothing: %+v", m.commitFiles)
+		t.Fatalf("uncommitted changes are included at first, so with the removal the branch adds nothing: %+v", m.commitFiles)
+	}
+	if !strings.Contains(ansi.Strip(m.viewKeys()), "w committed only") {
+		t.Errorf("w should be offered while there are uncommitted changes: %q", ansi.Strip(m.viewKeys()))
 	}
 	if err := os.WriteFile(filepath.Join(dir, "c.txt"), []byte("c\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -337,7 +332,10 @@ func TestBranchDiffTab(t *testing.T) {
 	}
 	key(m, "w")
 	if len(m.commitFiles) != 2 || m.commitFiles[0].Path != "b.txt" {
-		t.Fatalf("w again should leave the removal out: %+v", m.commitFiles)
+		t.Fatalf("w should leave the removal out: %+v", m.commitFiles)
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Uncommitted changes not included") {
+		t.Errorf("with the removal left out, it should say so:\n%s", view)
 	}
 
 	click(m, tabX(m, historyHeader), 0)
