@@ -18,9 +18,9 @@ func commit(t *testing.T, r *Repo, name, content, msg string) string {
 func noBase(t *testing.T, r *Repo, why string) {
 	t.Helper()
 	b, err := r.BranchBase()
-	var nb *NoBaseError
+	var nb *UnavailableError
 	if !errors.As(err, &nb) {
-		t.Fatalf("%s: want a NoBaseError, got %+v %v", why, b, err)
+		t.Fatalf("%s: want a UnavailableError, got %+v %v", why, b, err)
 	}
 }
 

@@ -78,7 +78,7 @@ func (m *Model) refreshUnpushed() {
 func (m *Model) refreshBranchBase() {
 	b, err := m.repo.BranchBase()
 	m.branchBase, m.noBranchBase = b, ""
-	var none *git.NoBaseError
+	var none *git.UnavailableError
 	switch {
 	case errors.As(err, &none):
 		m.noBranchBase = none.Reason

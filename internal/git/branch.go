@@ -15,10 +15,11 @@ type BranchBase struct {
 	Combined Commit          // those commits as one: from where the branch forked to HEAD
 }
 
-// NoBaseError explains why the current branch has no base to compare with.
-type NoBaseError struct{ Reason string }
+// UnavailableError explains why there's nothing to compare: the current
+// branch has no base, say, or nothing to push.
+type UnavailableError struct{ Reason string }
 
-func (e *NoBaseError) Error() string { return e.Reason }
+func (e *UnavailableError) Error() string { return e.Reason }
 
 // branchBaseCache is the last BranchBase result, reused until a branch
 // moves: checking that is much quicker than the guess.
@@ -40,7 +41,7 @@ func (r *Repo) BranchBase() (*BranchBase, error) {
 		return r.baseCache.base, r.baseCache.err
 	}
 	b, err := r.findBranchBase()
-	var none *NoBaseError
+	var none *UnavailableError
 	if err == nil || errors.As(err, &none) {
 		r.baseCache = branchBaseCache{refs, b, err}
 	}
@@ -51,18 +52,18 @@ func (r *Repo) findBranchBase() (*BranchBase, error) {
 	out, err := r.git("", "branch", "--show-current")
 	cur := strings.TrimSpace(out)
 	if err != nil || cur == "" || !r.hasHead() {
-		return nil, &NoBaseError{"HEAD isn't on a branch with commits, so there are no branch commits to combine."}
+		return nil, &UnavailableError{"HEAD isn't on a branch with commits, so there are no branch commits to combine."}
 	}
 	def := r.defaultBranch()
 	if cur == def {
-		return nil, &NoBaseError{cur + " is the default branch: the branch diff is for branches made from it."}
+		return nil, &UnavailableError{cur + " is the default branch: the branch diff is for branches made from it."}
 	}
 	// ahead-behind counts for every branch in one walk: one git command per
 	// branch is far too slow in a repository with a long history and many.
 	refs, err := r.git("", "for-each-ref", "--format=%(refname)%00%(refname:short)%00%(symref)%00%(ahead-behind:HEAD)", "refs/heads", "refs/remotes")
 	if err != nil {
 		if strings.Contains(err.Error(), "ahead-behind") {
-			return nil, &NoBaseError{"The branch diff needs git 2.41 or later."}
+			return nil, &UnavailableError{"The branch diff needs git 2.41 or later."}
 		}
 		return nil, err
 	}
@@ -103,9 +104,9 @@ func (r *Repo) findBranchBase() (*BranchBase, error) {
 	}
 	switch {
 	case !others:
-		return nil, &NoBaseError{"There's no other branch to compare " + cur + " with."}
+		return nil, &UnavailableError{"There's no other branch to compare " + cur + " with."}
 	case len(cands) == 0:
-		return nil, &NoBaseError{cur + " has no commits that aren't on another branch."}
+		return nil, &UnavailableError{cur + " has no commits that aren't on another branch."}
 	}
 	sort.SliceStable(cands, func(i, j int) bool {
 		a, b := cands[i], cands[j]
