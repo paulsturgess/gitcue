@@ -197,24 +197,23 @@ func (m *Model) keyHints() (local, global [][2]string) {
 		if !m.fullscreen {
 			local = append(local, [2]string{"esc", "files"})
 		}
-		local = append(local, tabKey)
+		global = [][2]string{tabKey}
 		if !m.fullscreen {
 			global = append(global, [2]string{"q", "quit"})
 		}
 	case m.tab == historyTab && m.combining():
 		local = append([][2]string{{"↑↓", "select file"}, {"f", "full screen"}}, m.shownCommitKeys()...)
-		local = append(local, tabKey)
-		global = [][2]string{{"r", "refresh"}, {"q", "quit"}}
+		global = [][2]string{tabKey, {"r", "refresh"}, {"q", "quit"}}
 	case m.tab == historyTab && m.focus == filesPane:
-		local = [][2]string{{"↑↓", "select file"}, {"esc", "commit list"}, {"f", "full screen"}, {"y", "copy sha"}, tabKey}
-		global = [][2]string{{"q", "quit"}}
+		local = [][2]string{{"↑↓", "select file"}, {"esc", "commit list"}, {"f", "full screen"}, {"y", "copy sha"}}
+		global = [][2]string{tabKey, {"q", "quit"}}
 	case m.tab == historyTab:
-		local = [][2]string{{"↑↓", "select commit"}, {"tab", "next pane"}, {"f", "full screen"}, {"y", "copy sha"}, tabKey}
-		global = [][2]string{{"r", "refresh"}, {"q", "quit"}}
+		local = [][2]string{{"↑↓", "select commit"}, {"tab", "next pane"}, {"f", "full screen"}, {"y", "copy sha"}}
+		global = [][2]string{tabKey, {"r", "refresh"}, {"q", "quit"}}
 	case m.focus == diffPane:
 		local = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", "toggle line"},
-			{"e/E", "expand"}, m.fullscreenKey(), {"[ ]", "prev/next file"}, tabKey}
-		global = [][2]string{{"c", "commit"}}
+			{"e/E", "expand"}, m.fullscreenKey(), {"[ ]", "prev/next file"}}
+		global = [][2]string{tabKey, {"c", "commit"}}
 		if !m.fullscreen {
 			global = append(global, [2]string{"q", "quit"})
 		}
@@ -223,8 +222,8 @@ func (m *Model) keyHints() (local, global [][2]string) {
 		if m.canPreview() {
 			local = append(local, [2]string{"o", "open"})
 		}
-		local = append(local, [][2]string{{"f", "full screen"}, tabKey}...)
-		global = [][2]string{{"c", "commit"}, {"r", "refresh"}, {"q", "quit"}}
+		local = append(local, [2]string{"f", "full screen"})
+		global = [][2]string{tabKey, {"c", "commit"}, {"r", "refresh"}, {"q", "quit"}}
 	}
 	return local, global
 }
@@ -266,13 +265,7 @@ func (m *Model) viewFiles(w, h int) []string {
 		if f.Untracked || code == '.' {
 			code = f.Y
 		}
-		rowSt, marker := base, " "
-		if i == m.sel {
-			rowSt = base.Background(selDimBg)
-			if m.focus == filesPane {
-				rowSt, marker = base.Background(selBg), "▌"
-			}
-		}
+		rowSt, marker := listRow(i == m.sel, m.focus == filesPane)
 		check := rowSt.Foreground(faint).Render("·")
 		switch f.State() {
 		case git.FullyStaged:
@@ -280,12 +273,27 @@ func (m *Model) viewFiles(w, h int) []string {
 		case git.PartlyStaged:
 			check = rowSt.Foreground(yellow).Bold(true).Render("~")
 		}
-		line := rowSt.Foreground(accent).Render(marker) + rowSt.Render(" ") + check + rowSt.Render(" ") +
+		line := marker + rowSt.Render(" ") + check + rowSt.Render(" ") +
 			rowSt.Foreground(statusColors[code]).Bold(true).Render(string(code)) +
 			rowSt.Render(" "+shortenPath(f.Path, w-7))
 		lines = append(lines, fit(line, w, rowSt))
 	}
 	return fill(lines, w, h)
+}
+
+// listRow is the style of a row in a list, and its marker: bright when it's
+// selected in the focused list, and still clearly marked when focus is
+// elsewhere, so it's plain what the rest of the screen shows.
+func listRow(selected, focused bool) (lipgloss.Style, string) {
+	switch {
+	case selected && focused:
+		st := base.Background(selBg)
+		return st, st.Foreground(accent).Render("▌")
+	case selected:
+		st := base.Background(idleSelBg)
+		return st, st.Foreground(idleMark).Render("▌")
+	}
+	return base, base.Render(" ")
 }
 
 // shortenPath trims a path from the left so the file name stays visible.

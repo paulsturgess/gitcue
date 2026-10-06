@@ -407,3 +407,16 @@ func TestUnpushedDiff(t *testing.T) {
 		t.Fatalf("the Unpushed tab should say there's nothing to push:\n%s", view)
 	}
 }
+
+func TestSelectedCommitStaysMarked(t *testing.T) {
+	m, _ := setup(t)
+	commitAll(m, "Second", "")
+	key(m, "enter") // into the commit's files
+	if m.focus != filesPane {
+		t.Fatalf("focus should be on the files, is %v", m.focus)
+	}
+	_, idle := listRow(true, false)
+	if !strings.Contains(m.viewCommits(m.leftWidth(), m.bodyHeight())[1], idle) {
+		t.Error("the selected commit should keep its marker while its files have focus")
+	}
+}

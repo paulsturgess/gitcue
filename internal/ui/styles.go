@@ -36,6 +36,8 @@ var (
 	cursorBg  = lipgloss.Color("#1f6feb")
 	selBg     = lipgloss.Color("#1c3151")
 	selDimBg  = lipgloss.Color("#262c36")
+	idleSelBg = lipgloss.Color("#182a42") // the selection in a list without focus: blue, unlike the stripes
+	idleMark  = lipgloss.Color("#3a6ea5")
 	stripeBg  = lipgloss.Color("#1f252e") // every other commit in History
 	textSelBg = lipgloss.Color("#264f78") // text selected with the mouse
 	errFg     = lipgloss.Color("#ff7b72")

@@ -558,20 +558,15 @@ func (m *Model) viewCommits(w, h int) []string {
 	end := min(m.commitOffset+m.commitRows(), len(m.commits))
 	for i := m.commitOffset; i < end; i++ {
 		c := m.commits[i]
-		rowSt, marker := base, " "
-		switch {
-		case i == m.commitSel && m.focus == commitsPane:
-			rowSt, marker = base.Background(selBg), "▌"
-		case i == m.commitSel:
-			rowSt = base.Background(selDimBg)
-		case i%2 == 1: // striped, so each commit's two lines read as one
+		rowSt, mk := listRow(i == m.commitSel, m.focus == commitsPane)
+		if i != m.commitSel && i%2 == 1 { // striped, so each commit's two lines read as one
 			rowSt = base.Background(stripeBg)
+			mk = rowSt.Render(" ")
 		}
 		subjectSt, infoSt := rowSt.Bold(true), rowSt.Foreground(muted)
 		if m.branchBase != nil && !m.branchBase.Commits[c.Hash] { // dimmed so the branch's own stand out
 			subjectSt, infoSt = rowSt.Foreground(muted), rowSt.Foreground(faint)
 		}
-		mk := rowSt.Foreground(accent).Render(marker)
 		info := infoSt.Render(cleanText(c.Author) + " · " + ago(c.Time, now))
 		if m.unpushed[c.Hash] {
 			info = rowSt.Foreground(accent).Render("↑ ") + info
@@ -708,14 +703,8 @@ func (m *Model) viewCommitFiles(w, h int) []string {
 	end := min(m.commitFileOffset+h-1, n)
 	for i := m.commitFileOffset; i < end; i++ {
 		f := m.commitFiles[i]
-		rowSt, marker := base, " "
-		if i == m.commitFileSel {
-			rowSt = base.Background(selDimBg)
-			if m.focus == filesPane {
-				rowSt, marker = base.Background(selBg), "▌"
-			}
-		}
-		line := rowSt.Foreground(accent).Render(marker) + rowSt.Render(" ") +
+		rowSt, marker := listRow(i == m.commitFileSel, m.focus == filesPane)
+		line := marker + rowSt.Render(" ") +
 			rowSt.Foreground(statusColors[f.Status]).Bold(true).Render(string(f.Status)) +
 			rowSt.Render(" "+shortenPath(f.Path, w-5))
 		lines = append(lines, fit(line, w, rowSt))
