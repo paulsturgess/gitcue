@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -71,11 +72,23 @@ func (m *Model) refreshUnpushed() {
 	m.unpushed = unpushed
 }
 
+// refreshBranchBase re-reads which branch the current one was made from.
+// A fetch or a commit on another branch can change that without moving HEAD.
+func (m *Model) refreshBranchBase() {
+	b, err := m.repo.BranchBase()
+	var none *git.NoBaseError
+	if err != nil && !errors.As(err, &none) {
+		m.setErr(err)
+	}
+	m.branchBase = b
+}
+
 // refreshHistory reloads the history when HEAD has moved, keeping the
 // selection on the same commit.
 func (m *Model) refreshHistory() {
 	m.branch = m.repo.Branch()
 	m.refreshUnpushed()
+	m.refreshBranchBase()
 	head := m.repo.Head()
 	if m.historyLoaded && head == m.logHead {
 		return
@@ -367,13 +380,17 @@ func (m *Model) viewCommits(w, h int) []string {
 		case i%2 == 1: // striped, so each commit's two lines read as one
 			rowSt = base.Background(stripeBg)
 		}
+		subjectSt, infoSt := rowSt.Bold(true), rowSt.Foreground(muted)
+		if m.branchBase != nil && !m.branchBase.Commits[c.Hash] { // dimmed so the branch's own stand out
+			subjectSt, infoSt = rowSt.Foreground(muted), rowSt.Foreground(faint)
+		}
 		mk := rowSt.Foreground(accent).Render(marker)
-		info := rowSt.Foreground(muted).Render(cleanText(c.Author) + " · " + ago(c.Time, now))
+		info := infoSt.Render(cleanText(c.Author) + " · " + ago(c.Time, now))
 		if m.unpushed[c.Hash] {
 			info = rowSt.Foreground(accent).Render("↑ ") + info
 		}
 		lines = append(lines,
-			fit(mk+rowSt.Render(" ")+rowSt.Bold(true).Render(cleanText(c.Subject)), w, rowSt),
+			fit(mk+rowSt.Render(" ")+subjectSt.Render(cleanText(c.Subject)), w, rowSt),
 			fit(mk+rowSt.Render(" ")+info, w, rowSt))
 	}
 	return fill(lines, w, h)

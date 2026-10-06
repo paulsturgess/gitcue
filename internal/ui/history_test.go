@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -187,5 +189,38 @@ func TestAgo(t *testing.T) {
 		if got := ago(now.Add(-c.d), now); got != c.want {
 			t.Errorf("ago(%v) = %q, want %q", c.d, got, c.want)
 		}
+	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
+// commitFile commits content as name, outside gitcue.
+func commitFile(t *testing.T, dir, name, content, msg string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, dir, "add", name)
+	gitIn(t, dir, "commit", "-qm", msg)
+}
+
+func TestHistoryMarksBranchCommits(t *testing.T) {
+	m, dir := setup(t)
+	commitAll(m, "Second", "")
+	if m.branchBase != nil {
+		t.Fatal("main has no branch commits of its own")
+	}
+
+	gitIn(t, dir, "switch", "-qc", "feature")
+	commitFile(t, dir, "b.txt", "b\n", "Feature")
+	m.Update(tea.FocusMsg{})
+	if m.branchBase == nil || m.branchBase.Name != "main" || len(m.branchBase.Commits) != 1 ||
+		!m.branchBase.Commits[m.commits[0].Hash] {
+		t.Fatalf("only the newest commit is on the branch: %+v", m.branchBase)
 	}
 }

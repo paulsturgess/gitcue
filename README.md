@@ -79,6 +79,11 @@ Merge commits are shown against their first parent. A commit counts as
 not pushed when it isn't on the branch's upstream or, for a branch without
 one, on any remote branch.
 
+On a branch other than the default one, commits that aren't the branch's own
+are dimmed. Git doesn't record which branch a branch was made from, so
+gitcue picks the other branch, local or remote, that it's fewest commits
+ahead of, leaving out branches made from it.
+
 In the file list, `space` on a partly staged file stages the rest of it, and on
 a fully staged file unstages it. Deleted, renamed and binary files can only be
 toggled as a whole.

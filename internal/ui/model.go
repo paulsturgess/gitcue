@@ -107,6 +107,7 @@ type Model struct {
 	commits          []git.Commit
 	moreCommits      bool // commits is a full page, so there may be more
 	unpushed         map[string]bool
+	branchBase       *git.BranchBase // nil when HEAD has no branch commits of its own
 	commitSel        int // index into commits, -1 when there are none
 	commitOffset     int // first commit shown in the list
 	commitFiles      []git.CommitFile
