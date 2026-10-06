@@ -211,14 +211,16 @@ func (m *Model) keyHints() (local, global [][2]string) {
 		local = [][2]string{{"↑↓", "select commit"}, {"tab", "next pane"}, {"f", "full screen"}, {"y", "copy sha"}}
 		global = [][2]string{tabKey, {"r", "refresh"}, {"q", "quit"}}
 	case m.focus == diffPane:
-		local = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", "toggle line"},
+		local = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", stageLabel(m.cursorStaged(), "line")},
 			{"e/E", "expand"}, m.fullscreenKey(), {"[ ]", "prev/next file"}}
 		global = [][2]string{tabKey, {"c", "commit"}}
 		if !m.fullscreen {
 			global = append(global, [2]string{"q", "quit"})
 		}
 	default:
-		local = [][2]string{{"↑↓", "select"}, {"space", "toggle file"}, {"a", "toggle all"}}
+		f := m.current()
+		local = [][2]string{{"↑↓", "select"}, {"space", stageLabel(f != nil && f.State() == git.FullyStaged, "file")},
+			{"a", stageLabel(len(m.files) > 0 && m.notFullyStagedCount() == 0, "all")}}
 		if m.canPreview() {
 			local = append(local, [2]string{"o", "open"})
 		}
@@ -233,6 +235,20 @@ func (m *Model) fullscreenKey() [2]string {
 		return [2]string{"f/esc", "exit full screen"}
 	}
 	return [2]string{"f", "full screen"}
+}
+
+// stageLabel is the hint for a key that stages what, or unstages it if
+// it's already staged.
+func stageLabel(staged bool, what string) string {
+	if staged {
+		return "unstage " + what
+	}
+	return "stage " + what
+}
+
+// cursorStaged reports whether the change under the diff's cursor is staged.
+func (m *Model) cursorStaged() bool {
+	return m.cursor < len(m.rows) && isChange(m.rows[m.cursor]) && m.rows[m.cursor].staged
 }
 
 // tabKey is the hint for switching tab.

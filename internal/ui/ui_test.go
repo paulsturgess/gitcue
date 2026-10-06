@@ -926,7 +926,29 @@ func TestMessageKeepsKeyHints(t *testing.T) {
 	if !strings.Contains(status, "Copied 3 characters.") {
 		t.Errorf("the message should be on the status line: %q", status)
 	}
-	if !strings.Contains(keys, "space toggle file") || !strings.HasSuffix(strings.TrimRight(keys, " "), "q quit") {
+	if !strings.Contains(keys, "space stage file") || !strings.HasSuffix(strings.TrimRight(keys, " "), "q quit") {
 		t.Errorf("the key hints should stay, with quit on the right: %q", keys)
+	}
+}
+
+func TestStageHintsFollowState(t *testing.T) {
+	m, _ := setup(t)
+	m.Update(tea.WindowSizeMsg{Width: 200, Height: 30}) // so no hints are cut off
+	hints := func() string { return ansi.Strip(m.viewKeys()) }
+	if !strings.Contains(hints(), "space stage file") || !strings.Contains(hints(), "a stage all") {
+		t.Fatalf("nothing is staged yet: %q", hints())
+	}
+	key(m, "a")
+	if !strings.Contains(hints(), "space unstage file") || !strings.Contains(hints(), "a unstage all") {
+		t.Fatalf("everything is staged: %q", hints())
+	}
+	key(m, "enter")
+	m.cursor = rowOf(t, m, diff.Added, "CHANGED")
+	if !strings.Contains(hints(), "space unstage line") {
+		t.Fatalf("the line under the cursor is staged: %q", hints())
+	}
+	key(m, "s")
+	if !strings.Contains(hints(), "space stage line") {
+		t.Fatalf("the line under the cursor was just unstaged: %q", hints())
 	}
 }
