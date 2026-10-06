@@ -224,3 +224,65 @@ func TestHistoryMarksBranchCommits(t *testing.T) {
 		t.Fatalf("only the newest commit is on the branch: %+v", m.branchBase)
 	}
 }
+
+func TestBranchDiff(t *testing.T) {
+	m, dir := setup(t)
+	commitAll(m, "Second", "")
+	key(m, "b")
+	if m.branchView || !m.msgErr || !strings.Contains(m.msg, "default branch") {
+		t.Fatalf("main has no branch diff: %q", m.msg)
+	}
+
+	// Two commits on the branch change the same line.
+	gitIn(t, dir, "switch", "-qc", "feature")
+	commitFile(t, dir, "b.txt", "one\n", "First")
+	commitFile(t, dir, "b.txt", "two\n", "Second edit")
+	commitFile(t, dir, "c.txt", "c\n", "Third")
+	key(m, "1")
+	key(m, "b")
+	if m.tab != historyTab || !m.branchView || m.focus != filesPane {
+		t.Fatalf("b should show the branch diff in History (tab %v, focus %v)", m.tab, m.focus)
+	}
+	if len(m.commitFiles) != 2 || m.commitFiles[0].Path != "b.txt" || !m.fd.NewFile {
+		t.Fatalf("the branch adds b.txt and c.txt: %+v", m.commitFiles)
+	}
+	if rowOf(t, m, diff.Added, "two"); len(m.fd.Hunks) != 1 || len(m.fd.Hunks[0].Lines) != 1 {
+		t.Fatal("b.txt should be added as it ends up, not edited twice")
+	}
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"3 commits on", "feature", "forked from main", "2 changed files", "c.txt"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the branch diff should show %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "Second edit") {
+		t.Error("the commit list should give way to the branch's files")
+	}
+
+	click(m, 3, 3) // the second file, below the files' title
+	if m.commitFileSel != 1 || m.diffPath != "c.txt" {
+		t.Fatalf("clicking c.txt should show it, showing %q", m.diffPath)
+	}
+	key(m, "y")
+	if !m.msgErr || copied != "" {
+		t.Fatal("y shouldn't copy a SHA from the branch diff")
+	}
+
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.branchView || m.focus != commitsPane || m.currentCommit().Subject != "Second" || m.commitFiles[0].Path != "a.txt" {
+		t.Fatal("esc from the files should go back to the selected commit, still Second")
+	}
+	key(m, "b")
+	key(m, "b")
+	if m.branchView {
+		t.Fatal("b should toggle the branch diff off")
+	}
+
+	// Leaving the branch for main takes the branch diff with it.
+	key(m, "b")
+	gitIn(t, dir, "switch", "-q", "main")
+	m.Update(tea.FocusMsg{})
+	if m.branchView || m.focus != commitsPane || m.commits[0].Subject != "Second" {
+		t.Fatal("switching to main should go back to its commits")
+	}
+}

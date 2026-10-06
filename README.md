@@ -20,6 +20,8 @@ changes, stage whole files or individual changes, and commit.
 - **History**: browse the current branch's commits, newest first, with each
   commit's message, changed files and diffs. Read-only. Commits that haven't
   been pushed are marked `↑`, and committing takes you there to see the new one
+- **Branch diff**: every commit on the current branch combined into one diff,
+  file by file, like a pull request
 - Mouse support: click files, click a line number to toggle that line (or
   drag over line numbers to toggle several), click
   `N unchanged lines` to expand, scroll, and drag over code in the diff or
@@ -83,6 +85,12 @@ On a branch other than the default one, commits that aren't the branch's own
 are dimmed. Git doesn't record which branch a branch was made from, so
 gitcue picks the other branch, local or remote, that it's fewest commits
 ahead of, leaving out branches made from it.
+
+`b` (anywhere) shows the branch diff: all the branch's commits combined,
+compared with where it forked from that branch. Its files replace the commit
+list, and the details above the diff say which branch it's compared with.
+`b` or `esc` in the file list goes back to the commits. It isn't available on
+the default branch.
 
 In the file list, `space` on a partly staged file stages the rest of it, and on
 a fully staged file unstages it. Deleted, renamed and binary files can only be

@@ -108,8 +108,10 @@ type Model struct {
 	moreCommits      bool // commits is a full page, so there may be more
 	unpushed         map[string]bool
 	branchBase       *git.BranchBase // nil when HEAD has no branch commits of its own
-	commitSel        int // index into commits, -1 when there are none
-	commitOffset     int // first commit shown in the list
+	noBranchBase     string          // why branchBase is nil
+	branchView       bool            // showing the branch's commits combined, not one commit
+	commitSel        int             // index into commits, -1 when there are none
+	commitOffset     int             // first commit shown in the list
 	commitFiles      []git.CommitFile
 	commitFileSel    int
 	commitFileOffset int
@@ -454,7 +456,11 @@ func (m *Model) diffRect() (x, y, h int) {
 		return 0, 1, m.bodyHeight()
 	case m.tab == historyTab:
 		dh := len(m.commitDetail(m.historyRightWidth()))
-		return m.leftWidth() + 1 + m.commitFilesWidth() + 1, 1 + dh, max(m.bodyHeight()-dh, 0)
+		x := m.leftWidth() + 1
+		if !m.branchView {
+			x += m.commitFilesWidth() + 1
+		}
+		return x, 1 + dh, max(m.bodyHeight()-dh, 0)
 	}
 	return m.leftWidth() + 1, 1, m.bodyHeight()
 }

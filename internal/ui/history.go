@@ -76,11 +76,18 @@ func (m *Model) refreshUnpushed() {
 // A fetch or a commit on another branch can change that without moving HEAD.
 func (m *Model) refreshBranchBase() {
 	b, err := m.repo.BranchBase()
+	m.branchBase, m.noBranchBase = b, ""
 	var none *git.NoBaseError
-	if err != nil && !errors.As(err, &none) {
+	switch {
+	case errors.As(err, &none):
+		m.noBranchBase = none.Reason
+	case err != nil:
 		m.setErr(err)
+		m.noBranchBase = err.Error()
 	}
-	m.branchBase = b
+	if m.branchBase == nil && m.branchView {
+		m.branchView, m.focus, m.fullscreen = false, commitsPane, false
+	}
 }
 
 // refreshHistory reloads the history when HEAD has moved, keeping the
@@ -88,9 +95,13 @@ func (m *Model) refreshBranchBase() {
 func (m *Model) refreshHistory() {
 	m.branch = m.repo.Branch()
 	m.refreshUnpushed()
+	shown := commitKey(m.shownCommit())
 	m.refreshBranchBase()
 	head := m.repo.Head()
 	if m.historyLoaded && head == m.logHead {
+		if commitKey(m.shownCommit()) != shown {
+			m.loadCommit()
+		}
 		return
 	}
 	commits, err := m.repo.Log(0, logPage)
@@ -135,6 +146,49 @@ func (m *Model) currentCommit() *git.Commit {
 	return &m.commits[m.commitSel]
 }
 
+// shownCommit is what History's files and diff are of: the selected commit,
+// or in the branch diff, the branch's commits combined.
+func (m *Model) shownCommit() *git.Commit {
+	if m.branchView {
+		return &m.branchBase.Combined
+	}
+	return m.currentCommit()
+}
+
+// commitKey identifies what a commit's diff is between.
+func commitKey(c *git.Commit) string {
+	if c == nil {
+		return ""
+	}
+	return c.Hash + " " + strings.Join(c.Parents, " ")
+}
+
+// toggleBranchView switches History between one commit at a time and the
+// branch's commits combined, working out the branch's base afresh.
+func (m *Model) toggleBranchView() {
+	if m.tab == historyTab && m.branchView {
+		m.leaveBranchView()
+		return
+	}
+	if m.tab == historyTab {
+		m.refreshHistory()
+	} else {
+		m.refreshBranchBase()
+	}
+	if m.branchBase == nil {
+		m.setErrText(m.noBranchBase)
+		return
+	}
+	m.showHistory()
+	m.branchView, m.focus, m.fullscreen = true, filesPane, false
+	m.loadCommit()
+}
+
+func (m *Model) leaveBranchView() {
+	m.branchView, m.focus, m.fullscreen = false, commitsPane, false
+	m.loadCommit()
+}
+
 func (m *Model) currentCommitFile() *git.CommitFile {
 	if m.commitFileSel < 0 || m.commitFileSel >= len(m.commitFiles) {
 		return nil
@@ -163,6 +217,10 @@ func (m *Model) selectCommitFile(i int) {
 }
 
 func (m *Model) copyCommitHash() {
+	if m.branchView {
+		m.setErrText("The branch diff combines several commits: press b to pick one and copy its SHA.")
+		return
+	}
 	c := m.currentCommit()
 	if c == nil {
 		m.setErrText("No commit to copy.")
@@ -172,11 +230,11 @@ func (m *Model) copyCommitHash() {
 	m.setMsg("Copied " + c.Hash + ".")
 }
 
-// loadCommit loads the selected commit's files and the first one's diff.
+// loadCommit loads the shown commit's files and the first one's diff.
 func (m *Model) loadCommit() {
 	m.commitFiles, m.commitFileSel, m.commitFileOffset = nil, 0, 0
 	m.commitAdds, m.commitDels = 0, 0
-	if c := m.currentCommit(); c != nil {
+	if c := m.shownCommit(); c != nil {
 		files, err := m.repo.CommitFiles(*c)
 		if err != nil {
 			m.setErr(err)
@@ -190,17 +248,20 @@ func (m *Model) loadCommit() {
 	m.loadCommitDiff()
 }
 
-// loadCommitDiff loads the selected file's diff in the selected commit.
+// loadCommitDiff loads the selected file's diff in the shown commit.
 func (m *Model) loadCommitDiff() {
 	m.reveals, m.newLines, m.cursor, m.offset = map[int]reveal{}, nil, 0, 0
 	info := func(text string) {
 		m.diffPath, m.diffRaw, m.fd = "", "", nil
 		m.rows = []row{{kind: infoRow, text: text}}
 	}
-	c, f := m.currentCommit(), m.currentCommitFile()
+	c, f := m.shownCommit(), m.currentCommitFile()
 	switch {
 	case c == nil:
 		info("No commits yet.")
+		return
+	case f == nil && m.branchView:
+		info("The branch's commits cancel each other out: no files changed.")
 		return
 	case f == nil:
 		info("This commit doesn't change any files.")
@@ -234,6 +295,9 @@ func (m *Model) commitRows() int { return max(m.bodyHeight()/commitLines, 1) }
 
 // commitFileRows is how many files fit in the commit's file list.
 func (m *Model) commitFileRows() int {
+	if m.branchView { // the files take the commits' place, under their title
+		return max(m.bodyHeight()-1, 1)
+	}
 	_, _, h := m.diffRect()
 	return max(h-1, 1)
 }
@@ -285,7 +349,7 @@ func (m *Model) commitFilesWidth() int {
 
 // panes lists the current tab's panes, left to right.
 func (m *Model) panes() []pane {
-	if m.tab == historyTab {
+	if m.tab == historyTab && !m.branchView {
 		return []pane{commitsPane, filesPane, diffPane}
 	}
 	return []pane{filesPane, diffPane}
@@ -321,6 +385,11 @@ func (m *Model) clickHistoryList(x, y int) bool {
 	lw := m.leftWidth()
 	dx, dy, _ := m.diffRect()
 	switch {
+	case m.branchView && x < lw:
+		if i := m.commitFileOffset + y - 2; y > 1 && i < len(m.commitFiles) { // below the files' title
+			m.focus = filesPane
+			m.selectCommitFile(i)
+		}
 	case x < lw:
 		if i := m.commitOffset + (y-1)/commitLines; i < len(m.commits) {
 			m.focus = commitsPane
@@ -348,13 +417,19 @@ func (m *Model) viewHistory() []string {
 	lw, rw := m.leftWidth(), m.historyRightWidth()
 	right := m.commitDetail(rw)
 	below := max(bh-len(right), 0)
-	fw := m.commitFilesWidth()
-	files, d := m.viewCommitFiles(fw, below), m.viewDiff(rw-fw-1, below)
 	sep := sepStyle.Render("│")
-	for i := range below {
-		right = append(right, files[i]+sep+d[i])
+	var left []string
+	if m.branchView {
+		left = m.viewCommitFiles(lw, bh)
+		right = append(right, m.viewDiff(rw, below)...)
+	} else {
+		left = m.viewCommits(lw, bh)
+		fw := m.commitFilesWidth()
+		files, d := m.viewCommitFiles(fw, below), m.viewDiff(rw-fw-1, below)
+		for i := range below {
+			right = append(right, files[i]+sep+d[i])
+		}
 	}
-	left := m.viewCommits(lw, bh)
 	lines := make([]string, bh)
 	for i := range lines {
 		lines[i] = left[i] + sep + right[i]
@@ -399,6 +474,9 @@ func (m *Model) viewCommits(w, h int) []string {
 // commitDetail is the selected commit's subject, description and details,
 // shown above its files.
 func (m *Model) commitDetail(w int) []string {
+	if m.branchView {
+		return m.branchDetail(w)
+	}
 	c := m.currentCommit()
 	if c == nil {
 		return nil
@@ -428,12 +506,27 @@ func (m *Model) commitDetail(w int) []string {
 	if m.unpushed[c.Hash] {
 		meta += dimStyle.Render(" · ") + base.Foreground(accent).Render("↑ not pushed")
 	}
+	return append(lines, m.withStat(meta, w), sepStyle.Render(strings.Repeat("─", max(w, 0))))
+}
+
+// branchDetail is what the branch diff is of, shown above it.
+func (m *Model) branchDetail(w int) []string {
+	n := len(m.branchBase.Commits)
+	title := base.Bold(true).Render(fmt.Sprintf(" %d commit%s on ", n, plural(n))) +
+		base.Bold(true).Foreground(expFg).Render(m.branch) + base.Bold(true).Render(" combined")
+	meta := dimStyle.Render(" Compared with where it forked from ") + base.Foreground(expFg).Render(m.branchBase.Name)
+	return []string{fit(title, w, base), m.withStat(meta, w), sepStyle.Render(strings.Repeat("─", max(w, 0)))}
+}
+
+// withStat right-aligns the shown commit's added and removed line counts
+// after a details line.
+func (m *Model) withStat(meta string, w int) string {
 	stat := base.Foreground(green).Render(fmt.Sprintf("+%d", m.commitAdds)) +
 		base.Foreground(red).Render(fmt.Sprintf(" -%d ", m.commitDels))
 	if gap := w - ansi.StringWidth(meta) - ansi.StringWidth(stat); gap > 0 {
 		meta += base.Render(strings.Repeat(" ", gap)) + stat
 	}
-	return append(lines, fit(meta, w, base), sepStyle.Render(strings.Repeat("─", max(w, 0))))
+	return fit(meta, w, base)
 }
 
 // shaPrefix is what comes before the short SHA on the commit's details line.
@@ -443,7 +536,7 @@ func shaPrefix(c *git.Commit) string { return " " + cleanText(c.Author) + " · "
 // details.
 func (m *Model) onCommitSha(x, y int) bool {
 	c := m.currentCommit()
-	if c == nil || m.fullscreen {
+	if c == nil || m.fullscreen || m.branchView {
 		return false
 	}
 	_, dy, _ := m.diffRect()
@@ -484,7 +577,9 @@ func (m *Model) commitFileTitle(w int) string {
 	t := ""
 	if m.fullscreen { // the lists are hidden, so show where we are
 		t = bar.Foreground(muted).Render(fmt.Sprintf(" %d/%d", m.commitFileSel+1, len(m.commitFiles)))
-		if c := m.currentCommit(); c != nil {
+		if m.branchView {
+			t += bar.Foreground(expFg).Render(" since " + m.branchBase.Name)
+		} else if c := m.currentCommit(); c != nil {
 			t += bar.Foreground(expFg).Render(" " + c.Short)
 		}
 	}

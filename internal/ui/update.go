@@ -111,6 +111,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	case "enter", "right", "l":
 		m.focusStep(1, false)
 	case "esc", "left", "h":
+		if history && m.branchView && m.focus == filesPane {
+			m.leaveBranchView()
+			return nil
+		}
 		m.focusStep(-1, false)
 		m.fullscreen = false
 	case "r":
@@ -122,6 +126,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		m.openPreview()
+	case "b":
+		m.toggleBranchView()
 	case "y":
 		if !history {
 			m.setErrText("Press 2 for History, then y copies the selected commit's SHA.")
@@ -250,7 +256,7 @@ func (m *Model) handleMouse(ev tea.MouseEvent) {
 		switch {
 		case ev.X >= dx && ev.Y >= dy:
 			m.scrollDiff(d)
-		case m.tab == historyTab && inFiles:
+		case m.tab == historyTab && inFiles && !m.branchView:
 			m.scrollCommits(d)
 		case m.tab == historyTab:
 			m.scrollCommitFiles(d)
