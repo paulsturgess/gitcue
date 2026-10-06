@@ -119,11 +119,11 @@ func TestHistoryNavigation(t *testing.T) {
 	}
 
 	// Mouse: the first commit is at the top of the list.
-	click(m, 3, 1)
+	click(m, 3, headerLines+1) // below the list's title
 	if m.commitSel != 0 || m.focus != commitsPane {
 		t.Fatalf("clicking the first commit should select it, selected %d", m.commitSel)
 	}
-	click(m, 3, 1+commitLines+1)
+	click(m, 3, headerLines+1+commitLines+1)
 	if m.commitSel != 1 {
 		t.Fatalf("clicking the second commit's author line should select it, selected %d", m.commitSel)
 	}
@@ -174,7 +174,7 @@ func TestHistoryShowsUnpushed(t *testing.T) {
 	if !m.unpushed[m.commits[0].Hash] || m.unpushed[m.commits[1].Hash] {
 		t.Fatalf("only the new commit is unpushed: %v", m.unpushed)
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "Unpushed ↑1") || !strings.Contains(view, "↑ Test") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "↑1 not pushed") || !strings.Contains(view, "↑ Test") {
 		t.Fatalf("History should mark the unpushed commit:\n%s", view)
 	}
 
@@ -265,7 +265,7 @@ func TestBranchDiff(t *testing.T) {
 		t.Fatal("b.txt should be added as it ends up, not edited twice")
 	}
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"3 commits on", "feature", "forked from main", "2 changed files", "c.txt"} {
+	for _, want := range []string{"3 branch commits · 2 files", "forked from main", "c.txt"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the branch diff should show %q:\n%s", want, view)
 		}
@@ -274,7 +274,7 @@ func TestBranchDiff(t *testing.T) {
 		t.Error("the commit list should give way to the branch's files")
 	}
 
-	click(m, 3, 3) // the second file, below the files' title
+	click(m, 3, headerLines+2) // the second file, below the files' title
 	if m.commitFileSel != 1 || m.diffPath != "c.txt" {
 		t.Fatalf("clicking c.txt should show it, showing %q", m.diffPath)
 	}
@@ -310,12 +310,12 @@ func TestBranchDiffTab(t *testing.T) {
 	m.Update(tea.FocusMsg{})
 	key(m, "3")
 	header := ansi.Strip(m.viewHeader())
-	for _, want := range []string{"Changes", "Unpushed", "Branch 1", "History"} {
+	for _, want := range []string{"Changes", "Unpushed", "Branch", "History"} {
 		if !strings.Contains(header, want) {
 			t.Errorf("the header should show %q: %q", want, header)
 		}
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "uncommitted changes not included") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Uncommitted changes not included") {
 		t.Errorf("the staged removal of b.txt isn't in the branch diff, so it should say so:\n%s", view)
 	}
 
@@ -323,7 +323,7 @@ func TestBranchDiffTab(t *testing.T) {
 		t.Errorf("w should be offered while there are uncommitted changes: %q", ansi.Strip(m.viewKeys()))
 	}
 	key(m, "w")
-	if len(m.commitFiles) != 0 || !strings.Contains(ansi.Strip(m.View()), "including uncommitted changes") {
+	if len(m.commitFiles) != 0 || !strings.Contains(ansi.Strip(m.View()), "Including uncommitted changes") {
 		t.Fatalf("with the removal included, the branch adds nothing: %+v", m.commitFiles)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "c.txt"), []byte("c\n"), 0o644); err != nil {
@@ -386,7 +386,7 @@ func TestUnpushedDiff(t *testing.T) {
 		t.Fatalf("u should show only the unpushed c.txt: %+v", m.commitFiles)
 	}
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"1 unpushed commit on", "Compared with origin/feature, leaving out changes from main", "Unpushed ↑1", "Branch 2"} {
+	for _, want := range []string{"1 unpushed commit · 1 file", "Compared with origin/feature, leaving out changes from main"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the unpushed diff should show %q:\n%s", want, view)
 		}

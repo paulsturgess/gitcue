@@ -466,9 +466,12 @@ func (m *Model) expandAtCursor(all bool) {
 	}
 }
 
+// headerLines is how many lines the header takes. The body starts below it.
+const headerLines = 1
+
 // Diff pane dimensions.
 func (m *Model) bodyHeight() int {
-	return max(1, m.height-2-max(len(m.msgLines()), 1)) // minus header, status and keys
+	return max(1, m.height-headerLines-1-max(len(m.msgLines()), 1)) // minus the keys and status
 }
 func (m *Model) diffHeight() int {
 	_, _, h := m.diffRect()
@@ -480,16 +483,16 @@ func (m *Model) diffHeight() int {
 func (m *Model) diffRect() (x, y, h int) {
 	switch {
 	case m.fullscreen:
-		return 0, 1, m.bodyHeight()
+		return 0, headerLines, m.bodyHeight()
 	case m.tab == historyTab:
 		dh := len(m.commitDetail(m.historyRightWidth()))
 		x := m.leftWidth() + 1
 		if !m.combining() {
 			x += m.commitFilesWidth() + 1
 		}
-		return x, 1 + dh, max(m.bodyHeight()-dh, 0)
+		return x, headerLines + dh, max(m.bodyHeight()-dh, 0)
 	}
-	return m.leftWidth() + 1, 1, m.bodyHeight()
+	return m.leftWidth() + 1, headerLines, m.bodyHeight()
 }
 func (m *Model) leftWidth() int {
 	if m.fullscreen {
@@ -563,8 +566,11 @@ func (m *Model) selectEntry(i int) {
 	m.loadDiff()
 }
 
+// fileListRows is how many files fit in Changes' list, below its title.
+func (m *Model) fileListRows() int { return max(m.bodyHeight()-1, 1) }
+
 func (m *Model) ensureListVisible() {
-	h := m.bodyHeight()
+	h := m.fileListRows()
 	if m.sel < m.listOffset {
 		m.listOffset = m.sel
 	}

@@ -81,20 +81,12 @@ func fill(lines []string, w, h int) []string {
 	return lines[:h]
 }
 
-// tabLabels are the header's tabs, in tab order, with what's in each.
-func (m *Model) tabLabels() []string {
-	changes, unpushed, branch := "Changes", "Unpushed", "Branch"
-	if n := len(m.files); n > 0 {
-		changes += fmt.Sprintf(" %d", n)
-	}
-	if n := len(m.unpushed); n > 0 {
-		unpushed += fmt.Sprintf(" ↑%d", n)
-	}
-	if m.branchBase != nil {
-		branch += fmt.Sprintf(" %d", len(m.branchBase.Commits))
-	}
-	return []string{changes, unpushed, branch, "History"}
-}
+// tabLabels are the header's tabs, in tab order. What's in each is on the
+// first row of its list.
+func (m *Model) tabLabels() []string { return []string{"Changes", "Unpushed", "Branch", "History"} }
+
+// listTitle is the first row of the list on the left, saying what's in it.
+func listTitle(s string, w int) string { return fit(bar.Render(" "+s), w, bar) }
 
 // tabStyle draws a header tab: highlighted when it's showing, and dimmed
 // when it has nothing to show.
@@ -256,11 +248,12 @@ func (m *Model) shownCommitKeys() [][2]string {
 }
 
 func (m *Model) viewFiles(w, h int) []string {
-	var lines []string
-	if len(m.files) == 0 {
-		lines = append(lines, fit(dimStyle.Render(" No changes"), w, base))
+	title := "No changes"
+	if n := len(m.files); n > 0 {
+		title = fmt.Sprintf("%d changed file%s · %d staged", n, plural(n), m.stagedCount())
 	}
-	end := min(m.listOffset+h, len(m.files))
+	lines := []string{listTitle(title, w)}
+	end := min(m.listOffset+h-1, len(m.files))
 	for i := m.listOffset; i < end; i++ {
 		f := m.files[i]
 		code := f.X

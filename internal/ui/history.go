@@ -398,7 +398,7 @@ func (m *Model) loadCommitDiff() {
 const commitLines = 2
 
 // commitRows is how many commits fit in the list.
-func (m *Model) commitRows() int { return max(m.bodyHeight()/commitLines, 1) }
+func (m *Model) commitRows() int { return max((m.bodyHeight()-1)/commitLines, 1) } // below the title
 
 // commitFileRows is how many files fit in the commit's file list.
 func (m *Model) commitFileRows() int {
@@ -491,14 +491,15 @@ func (m *Model) clickHistoryList(x, y int) bool {
 	}
 	lw := m.leftWidth()
 	dx, dy, _ := m.diffRect()
+	row := y - headerLines - 1 // below the list's title
 	switch {
 	case m.combining() && x < lw:
-		if i := m.commitFileOffset + y - 2; y > 1 && i < len(m.commitFiles) { // below the files' title
+		if i := m.commitFileOffset + row; row >= 0 && i < len(m.commitFiles) {
 			m.focus = filesPane
 			m.selectCommitFile(i)
 		}
 	case x < lw:
-		if i := m.commitOffset + (y-1)/commitLines; i < len(m.commits) {
+		if i := m.commitOffset + row/commitLines; row >= 0 && i < len(m.commits) {
 			m.focus = commitsPane
 			m.selectCommit(i)
 		}
@@ -545,7 +546,11 @@ func (m *Model) viewHistory() []string {
 }
 
 func (m *Model) viewCommits(w, h int) []string {
-	var lines []string
+	title := bar.Render(" Commits")
+	if n := len(m.unpushed); n > 0 {
+		title += bar.Foreground(muted).Render(" · ") + bar.Foreground(accent).Render(fmt.Sprintf("↑%d not pushed", n))
+	}
+	lines := []string{fit(title, w, bar)}
 	if len(m.commits) == 0 {
 		lines = append(lines, fit(dimStyle.Render(" No commits yet"), w, base))
 	}
@@ -616,17 +621,15 @@ func (m *Model) commitDetail(w int) []string {
 	return append(lines, m.withStat(meta, w), sepStyle.Render(strings.Repeat("─", max(w, 0))))
 }
 
-// combinedDetail is what the combined diff is of, shown above it.
+// combinedDetail is what the combined diff is compared with, shown above it.
+// How many commits it combines is in the files' title.
 func (m *Model) combinedDetail(w int) []string {
 	name := base.Foreground(expFg).Render
-	var n int
-	var what, meta string
+	var meta string
 	switch {
 	case m.combined == branchCombined && m.branchBase != nil:
-		n, what = len(m.branchBase.Commits), "commit"
 		meta = dimStyle.Render(" Compared with where it forked from ") + name(m.branchBase.Name)
 	case m.combined == unpushedCombined && m.outgoing != nil:
-		n, what = len(m.unpushed), "unpushed commit"
 		o := m.outgoing
 		switch {
 		case o.Upstream == "":
@@ -637,27 +640,38 @@ func (m *Model) combinedDetail(w int) []string {
 			meta = dimStyle.Render(" Compared with ") + name(o.Upstream) +
 				dimStyle.Render(", leaving out changes from ") + name(o.Base)
 		}
-	case m.combined == branchCombined:
-		return m.unavailableDetail(w, "No branch diff to view")
 	default:
-		return m.unavailableDetail(w, "No unpushed changes to view")
+		return []string{fit(dimStyle.Render(" "+m.combinedUnavailable()), w, base), sepStyle.Render(strings.Repeat("─", max(w, 0)))}
 	}
-	title := base.Bold(true).Render(fmt.Sprintf(" %d %s%s on ", n, what, plural(n))) +
-		base.Bold(true).Foreground(expFg).Render(m.branch) + base.Bold(true).Render(" combined")
+	lines := []string{m.withStat(meta, w)}
 	switch {
 	case m.uncommittedTree != "":
-		title += dimStyle.Render(" · ") + base.Foreground(yellow).Render("including uncommitted changes")
-	case m.uncommitted:
-		title += dimStyle.Render(" · ") + base.Foreground(yellow).Render("uncommitted changes not included")
+		lines = append(lines, fit(base.Foreground(yellow).Render(" Including uncommitted changes"), w, base))
+	case m.uncommitted && m.combined == branchCombined: // a push never includes them
+		lines = append(lines, fit(base.Foreground(yellow).Render(" Uncommitted changes not included"), w, base))
 	}
-	return []string{fit(title, w, base), m.withStat(meta, w), sepStyle.Render(strings.Repeat("─", max(w, 0)))}
+	return append(lines, sepStyle.Render(strings.Repeat("─", max(w, 0))))
 }
 
-func (m *Model) unavailableDetail(w int, title string) []string {
-	return []string{fit(base.Bold(true).Render(" "+title), w, base),
-		fit(dimStyle.Render(" "+m.combinedUnavailable()), w, base),
-		sepStyle.Render(strings.Repeat("─", max(w, 0)))}
+// commitFilesTitle is the first row of the shown commit's files: how many,
+// and for a combined diff, how many commits it combines.
+func (m *Model) commitFilesTitle() string {
+	n := len(m.commitFiles)
+	files := fmt.Sprintf("%d file%s", n, plural(n))
+	switch {
+	case m.combined == branchCombined && m.branchBase != nil:
+		return commitCount(len(m.branchBase.Commits), "branch") + " · " + files
+	case m.combined == unpushedCombined && m.outgoing != nil:
+		return commitCount(len(m.unpushed), "unpushed") + " · " + files
+	case m.combined == branchCombined:
+		return "No branch diff to view"
+	case m.combined == unpushedCombined:
+		return "No unpushed changes to view"
+	}
+	return fmt.Sprintf("%d changed file%s", n, plural(n))
 }
+
+func commitCount(n int, kind string) string { return fmt.Sprintf("%d %s commit%s", n, kind, plural(n)) }
 
 // withStat right-aligns the shown commit's added and removed line counts
 // after a details line.
@@ -690,7 +704,7 @@ func (m *Model) viewCommitFiles(w, h int) []string {
 		return nil
 	}
 	n := len(m.commitFiles)
-	lines := []string{fit(bar.Render(fmt.Sprintf(" %d changed file%s", n, plural(n))), w, bar)}
+	lines := []string{listTitle(m.commitFilesTitle(), w)}
 	end := min(m.commitFileOffset+h-1, n)
 	for i := m.commitFileOffset; i < end; i++ {
 		f := m.commitFiles[i]

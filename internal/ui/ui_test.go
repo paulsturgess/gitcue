@@ -123,7 +123,7 @@ func TestClickExpander(t *testing.T) {
 		t.Fatalf("expected a 7-line expander above the first change, got %+v", m.rows[0])
 	}
 	// Row 0 of the diff sits below the header (y=0) and the diff title (y=1).
-	click(m, m.leftWidth()+20, 2)
+	click(m, m.leftWidth()+20, headerLines+1)
 	if m.focus != diffPane || m.rows[0].kind == expanderRow {
 		t.Fatalf("click should reveal the 7 hidden lines, row 0 is %+v", m.rows[0])
 	}
@@ -160,11 +160,11 @@ func TestClickLineNumberToggles(t *testing.T) {
 	m, dir := setup(t)
 	i := rowOf(t, m, diff.Added, "CHANGED")
 	m.offset = 0
-	click(m, m.leftWidth()+3, 2+i)
+	click(m, m.leftWidth()+3, headerLines+1+i)
 	if s := cached(t, dir); !strings.Contains(s, "+CHANGED") || strings.Contains(s, "\n-line") {
 		t.Fatalf("clicking the line number should stage just that line:\n%s", s)
 	}
-	click(m, m.leftWidth()+3, 2+i)
+	click(m, m.leftWidth()+3, headerLines+1+i)
 	if s := cached(t, dir); s != "" {
 		t.Fatalf("clicking again should unstage it:\n%s", s)
 	}
@@ -221,7 +221,7 @@ func TestFullscreen(t *testing.T) {
 		t.Fatal("f should hide the file list")
 	}
 	// With no file list, a click on the diff lands on the expander row.
-	click(m, 20, 2)
+	click(m, 20, headerLines+1)
 	if m.rows[0].kind == expanderRow {
 		t.Fatal("click in full screen should expand")
 	}
@@ -351,7 +351,7 @@ func TestDragTogglesRange(t *testing.T) {
 	m, dir := setup(t)
 	m.offset = 0
 	x := m.leftWidth() + 3 // on the line numbers
-	yOf := func(kind diff.Kind, text string) int { return 2 + rowOf(t, m, kind, text) - m.offset }
+	yOf := func(kind diff.Kind, text string) int { return headerLines + 1 + rowOf(t, m, kind, text) - m.offset }
 	removed40 := "line " + strings.Repeat("x", 40%7) + " " + string(rune('a'+40%26))
 
 	// Drag from the removed line 40 down to its replacement: both staged.
@@ -378,8 +378,8 @@ func TestDragMixedRangeFollowsFirstLine(t *testing.T) {
 	m.toggleLine(rowOf(t, m, diff.Added, "CHANGED")) // stage one line of the pair
 	x := m.leftWidth() + 3
 	removed40 := "line " + strings.Repeat("x", 40%7) + " " + string(rune('a'+40%26))
-	from := 2 + rowOf(t, m, diff.Removed, removed40) - m.offset // unstaged
-	to := 2 + rowOf(t, m, diff.Added, "CHANGED") - m.offset     // staged
+	from := headerLines + 1 + rowOf(t, m, diff.Removed, removed40) - m.offset // unstaged
+	to := headerLines + 1 + rowOf(t, m, diff.Added, "CHANGED") - m.offset     // staged
 	drag(m, x, from, to)
 	s := cached(t, dir)
 	if !strings.Contains(s, "+CHANGED") || !strings.Contains(s, "-"+removed40) {
@@ -459,18 +459,18 @@ func TestClickCommitFields(t *testing.T) {
 		t.Fatal("commit form should open with the summary focused")
 	}
 	x := m.leftWidth() + 10
-	click(m, x, 1+commitBodyTop+2) // inside the description box
+	click(m, x, headerLines+commitBodyTop+2) // inside the description box
 	if !m.body.Focused() || m.title.Focused() {
 		t.Fatal("clicking the description should focus it")
 	}
 	m.title.SetValue("hello world")
-	click(m, m.leftWidth()+1+4+5, 1+commitTitleTop+1) // on the summary text, 5 chars in
+	click(m, m.leftWidth()+1+4+5, headerLines+commitTitleTop+1) // on the summary text, 5 chars in
 	if !m.title.Focused() || m.body.Focused() || m.title.Position() != 5 {
 		t.Fatalf("clicking the summary should focus it at the click (pos %d)", m.title.Position())
 	}
 	// The boxes really are where the click handler thinks they are.
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
-	if !strings.Contains(lines[1+commitTitleTop+1], "hello world") || !strings.Contains(lines[1+commitBodyTop-1], "Description") {
+	if !strings.Contains(lines[headerLines+commitTitleTop+1], "hello world") || !strings.Contains(lines[headerLines+commitBodyTop-1], "Description") {
 		t.Fatal("commit form layout doesn't match the click positions")
 	}
 }
@@ -514,7 +514,7 @@ func TestClickCommitButton(t *testing.T) {
 	m.title.SetValue("Clicked")
 	m.View() // lay the form out
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
-	y := 1 + m.commitButtonLine() + 1 // the label is on the button's middle line
+	y := headerLines + m.commitButtonLine() + 1 // the label is on the button's middle line
 	if !strings.Contains(lines[y], "Commit to main") {
 		t.Fatalf("button isn't on line %d: %q", y, lines[y])
 	}
@@ -559,7 +559,7 @@ func TestLeaveCommitForFileList(t *testing.T) {
 	m.View()
 	for i, f := range m.files {
 		if f.Path == "b.txt" {
-			click(m, 2, 1+i-m.listOffset)
+			click(m, 2, headerLines+1+i-m.listOffset) // below the list's title
 		}
 	}
 	if m.committing || m.focus != filesPane || m.files[m.sel].Path != "b.txt" {
@@ -594,7 +594,7 @@ func TestCommitButtonDisabledWithoutSummary(t *testing.T) {
 	m.focusCommitField(commitButton)
 	press(tea.KeyMsg{Type: tea.KeyEnter})
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
-	y := 1 + m.commitButtonLine() + 1
+	y := headerLines + m.commitButtonLine() + 1
 	click(m, ansi.StringWidth(lines[y][:strings.Index(lines[y], "Commit to main")]), y)
 	out, _ := exec.Command("git", "-C", dir, "log", "--oneline").Output()
 	if !m.committing || strings.Count(string(out), "\n") != 1 {
@@ -684,7 +684,7 @@ func TestDragOverCodeCopiesText(t *testing.T) {
 	m.offset = 0
 	x := m.diffTextX()
 	extra := rowOf(t, m, diff.Added, "EXTRA")
-	y := 2 + extra
+	y := headerLines + 1 + extra
 	line10 := m.rows[extra-1].line.Text
 
 	dragTo(m, x+2, y-1, x+1, y) // from line 10's third character to EXTRA's second
@@ -750,8 +750,8 @@ func TestDragSelectionScrolls(t *testing.T) {
 	m, _ := setup(t)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 10})
 	m.offset = 0
-	x, bottom := m.diffTextX(), 1+m.diffHeight()
-	m.Update(tea.MouseMsg{X: x, Y: 3, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}) // row 0 is an expander
+	x, bottom := m.diffTextX(), headerLines+m.diffHeight()
+	m.Update(tea.MouseMsg{X: x, Y: headerLines + 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}) // row 0 is an expander
 	for range 3 {
 		m.Update(tea.MouseMsg{X: x, Y: bottom + 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion})
 	}
@@ -780,10 +780,10 @@ func TestPreviewDragCopiesSource(t *testing.T) {
 		toX, toY     int
 		want         string
 	}{
-		{"a wrapped line", x, 4, 99, 5, long},
-		{"across the wrap", x + 3, 4, x + 1, 5, long[3 : textW+2]},
-		{"past the end of a wrapped row", x + 3, 4, 99, 4, long[3:textW]},
-		{"every line", x, 2, 99, 5, "package main\n\n" + long},
+		{"a wrapped line", x, headerLines + 3, 99, headerLines + 4, long},
+		{"across the wrap", x + 3, headerLines + 3, x + 1, headerLines + 4, long[3 : textW+2]},
+		{"past the end of a wrapped row", x + 3, headerLines + 3, 99, headerLines + 3, long[3:textW]},
+		{"every line", x, headerLines + 1, 99, headerLines + 4, "package main\n\n" + long},
 	} {
 		copied = ""
 		dragTo(m, c.fromX, c.fromY, c.toX, c.toY)
@@ -808,11 +808,11 @@ func TestPreviewDragCopiesRenderedText(t *testing.T) {
 			last = i
 		}
 	}
-	dragTo(m, renderedMargin, 2+first, 99, 2+last)
+	dragTo(m, renderedMargin, headerLines+1+first, 99, headerLines+1+last)
 	if !strings.HasPrefix(copied, "Some bold text.\n") || !strings.HasSuffix(copied, "• item") {
 		t.Fatalf("copied %q, want the rendered text without the margin", copied)
 	}
-	dragTo(m, renderedMargin+5, 2+first, renderedMargin+8, 2+first)
+	dragTo(m, renderedMargin+5, headerLines+1+first, renderedMargin+8, headerLines+1+first)
 	if copied != "bold" {
 		t.Fatalf("copied %q, want bold", copied)
 	}

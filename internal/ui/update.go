@@ -33,7 +33,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.handleMouse(tea.MouseEvent(msg))
 		case m.confirmQuit:
-		case msg.Y == 0 && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
+		case msg.Y < headerLines && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
 			if t, ok := m.tabAt(msg.X); ok {
 				m.showTab(t)
 			}
@@ -201,7 +201,7 @@ func (m *Model) handlePreviewKey(msg tea.KeyMsg) bool {
 }
 
 func (m *Model) handlePreviewMouse(ev tea.MouseEvent) {
-	body := ev.Y - 1
+	body := ev.Y - headerLines
 	switch {
 	case ev.Button == tea.MouseButtonWheelUp:
 		m.scrollPreview(-3)
@@ -239,7 +239,7 @@ func (m *Model) move(d int) {
 func (m *Model) handleMouse(ev tea.MouseEvent) {
 	lw := m.leftWidth()
 	inFiles := ev.X < lw
-	body := ev.Y - 1 // first body line is y=1, below the header
+	body := ev.Y - headerLines
 	dx, dy, _ := m.diffRect()
 	switch {
 	case ev.Button == tea.MouseButtonWheelUp || ev.Button == tea.MouseButtonWheelDown:
@@ -255,8 +255,7 @@ func (m *Model) handleMouse(ev tea.MouseEvent) {
 		case m.tab == historyTab:
 			m.scrollCommitFiles(d)
 		default:
-			h := m.bodyHeight()
-			m.listOffset = min(max(m.listOffset+d, 0), max(len(m.files)-h, 0))
+			m.listOffset = min(max(m.listOffset+d, 0), max(len(m.files)-m.fileListRows(), 0))
 		}
 	case m.dragging && ev.Action == tea.MouseActionMotion:
 		m.dragTo = m.dragRow(ev.Y)
@@ -283,7 +282,7 @@ func (m *Model) handleMouse(ev tea.MouseEvent) {
 			return
 		}
 		if m.tab == changesTab && inFiles {
-			if i := m.listOffset + body; i < len(m.files) {
+			if i := m.listOffset + body - 1; body > 0 && i < len(m.files) { // below the list's title
 				m.focus = filesPane
 				m.selectEntry(i)
 			}
@@ -393,7 +392,7 @@ func (m *Model) dragRow(y int) int {
 }
 
 // Where the commit form's boxes sit, as line indexes within the form (which
-// starts on screen line 1, below the header). Must match viewCommit.
+// starts below the header). Must match viewCommit.
 const (
 	commitTitleTop = 4 // Summary box: top border, text, bottom border
 	commitBodyTop  = 8 // Description box starts here
@@ -411,7 +410,7 @@ func (m *Model) handleCommitMouse(ev tea.MouseEvent) tea.Cmd {
 	if ev.X < x0 {
 		return nil
 	}
-	line := ev.Y - 1
+	line := ev.Y - headerLines
 	switch {
 	case line >= commitTitleTop && line <= commitTitleTop+2:
 		cmd := m.focusCommitField(summaryField)

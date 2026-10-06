@@ -99,11 +99,15 @@ says why there's nothing to show.
 
 The Unpushed tab (`2`) shows the unpushed diff in the same way, on any branch,
 `main` included: what a push would add to the upstream. It's dimmed when
-there's nothing to push. Pressing a tab's key again works its diff out afresh. Changes from the branch it was made from are
-left out, so after rebasing onto a newer `main` it shows only your new work.
+there's nothing to push. Changes from the branch it was made from are left
+out, so after rebasing onto a newer `main` it shows only your new work.
 That needs the rebase to have applied cleanly: if you resolved conflicts with
 `main`, the two can't be told apart and you're told so. A branch that's never
 been pushed is all unpushed.
+
+Each tab's list starts with a row saying what's in it, such as how many files
+are staged or how many commits a diff combines. Pressing a tab's key again
+works its diff out afresh.
 
 In the file list, `space` on a partly staged file stages the rest of it, and on
 a fully staged file unstages it. Deleted, renamed and binary files can only be
