@@ -110,6 +110,7 @@ type Model struct {
 	branchBase       *git.BranchBase // nil when HEAD has no branch commits of its own
 	noBranchBase     string          // why branchBase is nil
 	branchView       bool            // showing the branch's commits combined, not one commit
+	shownKey         string          // commitKey of what commitFiles were loaded from
 	commitSel        int             // index into commits, -1 when there are none
 	commitOffset     int             // first commit shown in the list
 	commitFiles      []git.CommitFile
@@ -179,6 +180,7 @@ func New(repo *git.Repo) *Model {
 	m.diffState = &m.changesDiff
 	m.refresh()
 	m.refreshUnpushed()
+	m.refreshBranchBase()
 	return m
 }
 

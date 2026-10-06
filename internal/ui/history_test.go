@@ -286,3 +286,29 @@ func TestBranchDiff(t *testing.T) {
 		t.Fatal("switching to main should go back to its commits")
 	}
 }
+
+func TestBranchDiffHint(t *testing.T) {
+	m, dir := setup(t)
+	commitAll(m, "Second", "")
+	key(m, "1")
+	if strings.Contains(ansi.Strip(m.viewStatus()), "branch diff") {
+		t.Fatal("main has no branch diff to offer")
+	}
+	gitIn(t, dir, "switch", "-qc", "feature")
+	commitFile(t, dir, "b.txt", "b\n", "Feature")
+	m.Update(tea.FocusMsg{})
+	m.Update(tea.WindowSizeMsg{Width: 200, Height: 60}) // so no hints are cut off
+	for _, focus := range []pane{filesPane, diffPane} {
+		m.focus = focus
+		if !strings.Contains(ansi.Strip(m.viewStatus()), "b branch diff") {
+			t.Fatalf("Changes should offer the branch diff with focus on %v:\n%s", focus, ansi.Strip(m.viewStatus()))
+		}
+	}
+	key(m, "2")
+	for _, focus := range []pane{commitsPane, filesPane, diffPane} {
+		m.focus = focus
+		if !strings.Contains(ansi.Strip(m.viewStatus()), "b branch diff") {
+			t.Fatalf("History should offer the branch diff with focus on %v", focus)
+		}
+	}
+}

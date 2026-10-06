@@ -176,6 +176,7 @@ func (m *Model) viewStatus() string {
 			keys = append(keys, [2]string{"b", "commits"})
 		} else {
 			keys = append(keys, [2]string{"y", "copy sha"})
+			keys = append(keys, m.branchDiffKey()...)
 		}
 		keys = append(keys, [2]string{"1", "changes"})
 		if !m.fullscreen {
@@ -186,13 +187,13 @@ func (m *Model) viewStatus() string {
 			{"b/esc", "commits"}, {"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}
 	case m.tab == historyTab && m.focus == filesPane:
 		keys = [][2]string{{"↑↓", "select file"}, {"enter", "view diff"}, {"esc", "commits"},
-			{"f", "full screen"}, {"y", "copy sha"}, {"1", "changes"}, {"q", "quit"}}
+			{"f", "full screen"}, {"y", "copy sha"}}
+		keys = append(keys, m.branchDiffKey()...)
+		keys = append(keys, [][2]string{{"1", "changes"}, {"q", "quit"}}...)
 	case m.tab == historyTab:
 		keys = [][2]string{{"↑↓", "select commit"}, {"enter", "files"}, {"tab", "next pane"},
 			{"f", "full screen"}, {"y", "copy sha"}}
-		if m.branchBase != nil {
-			keys = append(keys, [2]string{"b", "branch diff"})
-		}
+		keys = append(keys, m.branchDiffKey()...)
 		keys = append(keys, [][2]string{{"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}...)
 	case m.focus == diffPane:
 		screen := [2]string{"f", "full screen"}
@@ -201,6 +202,7 @@ func (m *Model) viewStatus() string {
 		}
 		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", "toggle line"},
 			{"e/E", "expand"}, screen, {"[ ]", "prev/next file"}, {"c", "commit"}}
+		keys = append(keys, m.branchDiffKey()...)
 		if !m.fullscreen {
 			keys = append(keys, [2]string{"q", "quit"})
 		}
@@ -209,7 +211,9 @@ func (m *Model) viewStatus() string {
 		if m.canPreview() {
 			keys = append(keys, [2]string{"o", "open"})
 		}
-		keys = append(keys, [][2]string{{"f", "full screen"}, {"c", "commit"}, {"2", "history"}, {"r", "refresh"}, {"q", "quit"}}...)
+		keys = append(keys, [][2]string{{"f", "full screen"}, {"c", "commit"}}...)
+		keys = append(keys, m.branchDiffKey()...)
+		keys = append(keys, [][2]string{{"2", "history"}, {"r", "refresh"}, {"q", "quit"}}...)
 	}
 	var b strings.Builder
 	b.WriteString(bar.Render(" "))
@@ -220,6 +224,14 @@ func (m *Model) viewStatus() string {
 		b.WriteString(bar.Bold(true).Render(k[0]) + bar.Foreground(muted).Render(" "+k[1]))
 	}
 	return fit(b.String(), m.width, bar)
+}
+
+// branchDiffKey is the hint for b, when there's a branch diff to show.
+func (m *Model) branchDiffKey() [][2]string {
+	if m.branchBase == nil {
+		return nil
+	}
+	return [][2]string{{"b", "branch diff"}}
 }
 
 func (m *Model) viewFiles(w, h int) []string {

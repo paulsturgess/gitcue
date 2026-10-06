@@ -60,6 +60,7 @@ func (m *Model) refreshTab() {
 	}
 	m.refresh()
 	m.refreshUnpushed()
+	m.refreshBranchBase()
 }
 
 // refreshUnpushed re-reads which commits are unpushed. A push elsewhere
@@ -85,9 +86,6 @@ func (m *Model) refreshBranchBase() {
 		m.setErr(err)
 		m.noBranchBase = err.Error()
 	}
-	if m.branchBase == nil && m.branchView {
-		m.branchView, m.focus, m.fullscreen = false, commitsPane, false
-	}
 }
 
 // refreshHistory reloads the history when HEAD has moved, keeping the
@@ -95,11 +93,13 @@ func (m *Model) refreshBranchBase() {
 func (m *Model) refreshHistory() {
 	m.branch = m.repo.Branch()
 	m.refreshUnpushed()
-	shown := commitKey(m.shownCommit())
 	m.refreshBranchBase()
+	if m.branchBase == nil && m.branchView {
+		m.branchView, m.focus, m.fullscreen = false, commitsPane, false
+	}
 	head := m.repo.Head()
 	if m.historyLoaded && head == m.logHead {
-		if commitKey(m.shownCommit()) != shown {
+		if commitKey(m.shownCommit()) != m.shownKey {
 			m.loadCommit()
 		}
 		return
@@ -149,10 +149,13 @@ func (m *Model) currentCommit() *git.Commit {
 // shownCommit is what History's files and diff are of: the selected commit,
 // or in the branch diff, the branch's commits combined.
 func (m *Model) shownCommit() *git.Commit {
-	if m.branchView {
-		return &m.branchBase.Combined
+	switch {
+	case !m.branchView:
+		return m.currentCommit()
+	case m.branchBase == nil: // gone since the branch diff was shown
+		return nil
 	}
-	return m.currentCommit()
+	return &m.branchBase.Combined
 }
 
 // commitKey identifies what a commit's diff is between.
@@ -234,6 +237,7 @@ func (m *Model) copyCommitHash() {
 func (m *Model) loadCommit() {
 	m.commitFiles, m.commitFileSel, m.commitFileOffset = nil, 0, 0
 	m.commitAdds, m.commitDels = 0, 0
+	m.shownKey = commitKey(m.shownCommit())
 	if c := m.shownCommit(); c != nil {
 		files, err := m.repo.CommitFiles(*c)
 		if err != nil {
