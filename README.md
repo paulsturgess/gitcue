@@ -79,7 +79,9 @@ and `↑` `↓`, `[` / `]`, `n` / `p`, `e` / `E` and `f` work as in Changes.
 `y`, or clicking the short SHA in the commit's details, copies the full SHA.
 Merge commits are shown against their first parent. A commit counts as
 not pushed when it isn't on the branch's upstream or, for a branch without
-one, on any remote branch.
+one, on any remote branch. Commits from the branch it was made from don't
+count, and nor do ones whose changes the upstream already has, so after
+rebasing onto a newer `main` only what's really new is marked.
 
 On a branch other than the default one, commits that aren't the branch's own
 are dimmed. Git doesn't record which branch a branch was made from, so

@@ -100,3 +100,45 @@ func TestUnpushed(t *testing.T) {
 		t.Fatalf("only the new commit is ahead of the upstream: %v", hashes)
 	}
 }
+
+// withRemote adds an empty bare repository as origin.
+func withRemote(t *testing.T, r *Repo) {
+	t.Helper()
+	remote := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	r.mustGit(t, "remote", "add", "origin", remote)
+}
+
+func TestUnpushedAfterRebase(t *testing.T) {
+	r := newRepo(t)
+	withRemote(t, r)
+	commit(t, r, "a.txt", "a\n", "init")
+	r.mustGit(t, "push", "-q", "-u", "origin", "main")
+	r.mustGit(t, "switch", "-qc", "feature")
+	commit(t, r, "f.txt", "f1\n", "f1")
+	r.mustGit(t, "push", "-q", "-u", "origin", "feature")
+
+	r.mustGit(t, "switch", "-q", "main")
+	commit(t, r, "m.txt", "m\n", "main moves on")
+	r.mustGit(t, "push", "-q")
+	r.mustGit(t, "switch", "-q", "feature")
+	r.mustGit(t, "rebase", "-q", "main")
+	if hashes, err := r.Unpushed(); err != nil || len(hashes) != 0 {
+		t.Fatalf("rebasing brings in main's commits and copies of pushed ones, none new: %v %v", hashes, err)
+	}
+	f2 := commit(t, r, "g.txt", "f2\n", "f2")
+	if hashes, _ := r.Unpushed(); len(hashes) != 1 || !hashes[f2] {
+		t.Fatalf("only the new commit is unpushed: %v", hashes)
+	}
+
+	// Never pushed: the branch's own commits, not main's.
+	r.mustGit(t, "switch", "-q", "main")
+	commit(t, r, "m.txt", "m2\n", "main, not pushed")
+	r.mustGit(t, "switch", "-qc", "other")
+	o1 := commit(t, r, "o.txt", "o\n", "o1")
+	if hashes, _ := r.Unpushed(); len(hashes) != 1 || !hashes[o1] {
+		t.Fatalf("only other's own commit is unpushed: %v", hashes)
+	}
+}

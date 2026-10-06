@@ -72,6 +72,10 @@ func (r *Repo) Head() string {
 // Unpushed returns the hashes of commits on HEAD that haven't been pushed:
 // those not on the branch's upstream or, without one, not on any remote
 // branch. A repository with no remotes has nowhere to push, so has none.
+//
+// Commits from the branch's base don't count, nor do ones whose changes the
+// upstream already has, so after rebasing onto a newer base only what's
+// really new is unpushed.
 func (r *Repo) Unpushed() (map[string]bool, error) {
 	if !r.hasHead() {
 		return nil, nil
@@ -80,9 +84,14 @@ func (r *Repo) Unpushed() (map[string]bool, error) {
 	if err != nil || strings.TrimSpace(remotes) == "" {
 		return nil, err
 	}
-	args := []string{"rev-list", "HEAD", "--not", "--remotes"}
+	args := []string{"rev-list"}
+	if b, _ := r.BranchBase(); b != nil {
+		args = append(args, "^"+b.ref)
+	}
 	if _, err := r.git("", "rev-parse", "--verify", "-q", "@{upstream}"); err == nil {
-		args = []string{"rev-list", "@{upstream}..HEAD"}
+		args = append(args, "--cherry-pick", "--right-only", "@{upstream}...HEAD")
+	} else {
+		args = append(args, "HEAD", "--not", "--remotes")
 	}
 	out, err := r.git("", args...)
 	if err != nil {

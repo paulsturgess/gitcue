@@ -10,6 +10,7 @@ import (
 // BranchBase is the branch the current one was made from.
 type BranchBase struct {
 	Name     string          // e.g. main, feature-a or origin/main
+	ref      string          // its full name, e.g. refs/heads/main
 	Commits  map[string]bool // the current branch's own commits, by hash
 	Combined Commit          // those commits as one: from where the branch forked to HEAD
 }
@@ -159,7 +160,7 @@ func (r *Repo) branchBase(c baseCandidate, fork string) (*BranchBase, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &BranchBase{Name: c.name, Commits: map[string]bool{}}
+	b := &BranchBase{Name: c.name, ref: c.ref, Commits: map[string]bool{}}
 	for _, h := range strings.Fields(hashes) {
 		b.Commits[h] = true
 	}
