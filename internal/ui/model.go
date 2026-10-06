@@ -466,8 +466,9 @@ func (m *Model) expandAtCursor(all bool) {
 	}
 }
 
-// headerLines is how many lines the header takes. The body starts below it.
-const headerLines = 1
+// headerLines is how many lines the header takes: the tabs, with a line of
+// half blocks above and below making the one showing look taller.
+const headerLines = 3
 
 // Diff pane dimensions.
 func (m *Model) bodyHeight() int {

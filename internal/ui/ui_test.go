@@ -401,7 +401,7 @@ func TestLongErrorWraps(t *testing.T) {
 		}
 	}
 	key(m, "j") // any key dismisses it
-	if m.msg != "" || m.bodyHeight() != 27 {
+	if m.msg != "" || m.bodyHeight() != 25 {
 		t.Fatal("a key press should clear the message and restore the layout")
 	}
 }

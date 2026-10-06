@@ -91,7 +91,7 @@ func listTitle(s string, w int) string { return fit(bar.Render(" "+s), w, bar) }
 // tabStyle draws a header tab: highlighted when it's showing, and dimmed
 // when it has nothing to show.
 func (m *Model) tabStyle(t headerTab) lipgloss.Style {
-	st := topBar.Padding(0, 2)
+	st := topBar.Padding(0, 3)
 	switch {
 	case t == m.currentTab():
 		return st.Background(selBg).Foreground(white).Bold(true)
@@ -115,17 +115,23 @@ func (m *Model) tabAt(x int) (headerTab, bool) {
 }
 
 func (m *Model) viewHeader() string {
-	left := ""
+	var above, left, below string
 	for i, l := range m.tabLabels() {
-		left += m.tabStyle(headerTab(i)).Render(l)
+		tab := m.tabStyle(headerTab(i)).Render(l)
+		w := ansi.StringWidth(tab)
+		up, down := strings.Repeat(" ", w), strings.Repeat(" ", w)
+		if headerTab(i) == m.currentTab() {
+			up, down = strings.Repeat("▄", w), strings.Repeat("▀", w)
+		}
+		edge := topBar.Foreground(selBg)
+		above, left, below = above+edge.Render(up), left+tab, below+edge.Render(down)
 	}
 	right := topBar.Bold(true).Render(filepath.Base(m.repo.Root)) +
 		topBar.Foreground(muted).Render(" on ") + branchSt.Render(m.branch) + topBar.Render(" ")
-	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)
-	if gap < 1 { // too narrow for both: the tabs matter more
-		return fit(left, m.width, topBar)
+	if gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right); gap >= 1 { // else the tabs matter more
+		left += topBar.Render(strings.Repeat(" ", gap)) + right
 	}
-	return left + topBar.Render(strings.Repeat(" ", gap)) + right
+	return fit(above, m.width, topBar) + "\n" + fit(left, m.width, topBar) + "\n" + fit(below, m.width, topBar)
 }
 
 func (m *Model) viewStatus() string {
