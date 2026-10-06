@@ -102,3 +102,36 @@ func TestBranchBaseCached(t *testing.T) {
 	r.mustGit(t, "switch", "-q", "main")
 	noBase(t, r, "switching to main, with no branch moving")
 }
+
+func TestWorkingTree(t *testing.T) {
+	r := newRepo(t)
+	commit(t, r, "a.txt", "one\n", "init")
+	commit(t, r, "gone.txt", "gone\n", "add gone")
+	r.mustGit(t, "switch", "-qc", "feature")
+	commit(t, r, "b.txt", "b\n", "b")
+	write(t, r, "a.txt", "two\n")     // unstaged
+	r.mustGit(t, "rm", "-q", "b.txt") // staged
+	write(t, r, "new.txt", "new\n")   // untracked
+	write(t, r, ".gitignore", "ignored.txt\n")
+	write(t, r, "ignored.txt", "ignored\n")
+	before := r.mustGit(t, "status", "--porcelain")
+
+	tree, err := r.WorkingTree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := r.CommitFiles(Commit{Hash: tree, Parents: []string{"main"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, f := range files {
+		got = append(got, string(f.Status)+" "+f.Path)
+	}
+	if want := "A .gitignore,M a.txt,A new.txt"; strings.Join(got, ",") != want {
+		t.Errorf("the working tree against main should be %s, got %s", want, strings.Join(got, ","))
+	}
+	if after := r.mustGit(t, "status", "--porcelain"); after != before {
+		t.Errorf("the real index shouldn't change:\n%s\nbecame\n%s", before, after)
+	}
+}

@@ -29,6 +29,7 @@ func (m *Model) showChanges() {
 		return
 	}
 	m.leaveTab()
+	m.combined = noCombined
 	m.tab, m.diffState, m.focus = changesTab, &m.changesDiff, filesPane
 	m.refresh()
 	m.clampCursor()
@@ -100,6 +101,7 @@ func (m *Model) refreshHistory() {
 	if m.combining() && m.combinedCommit() == nil { // gone, after a push say
 		m.combined, m.focus, m.fullscreen = noCombined, commitsPane, false
 	}
+	m.refreshUncommitted()
 	head := m.repo.Head()
 	if m.historyLoaded && head == m.logHead {
 		if commitKey(m.shownCommit()) != m.shownKey {
@@ -178,6 +180,10 @@ func (m *Model) shownCommit() *git.Commit {
 // when what it combined is gone.
 func (m *Model) combinedCommit() *git.Commit {
 	switch {
+	case m.combined == branchCombined && m.branchBase != nil && m.uncommittedTree != "":
+		c := m.branchBase.Combined
+		c.Hash = m.uncommittedTree
+		return &c
 	case m.combined == branchCombined && m.branchBase != nil:
 		return &m.branchBase.Combined
 	case m.combined == unpushedCombined && m.outgoing != nil:
@@ -216,8 +222,38 @@ func (m *Model) toggleCombined(v combinedView) {
 		m.setErrText(why)
 		return
 	}
-	m.showHistory()
+	if m.tab != historyTab {
+		m.showHistory()
+	}
 	m.combined, m.focus, m.fullscreen = v, filesPane, false
+	m.refreshUncommitted()
+	m.loadCommit()
+}
+
+func (m *Model) refreshUncommitted() {
+	m.uncommittedTree = ""
+	if !m.combining() {
+		return
+	}
+	files, err := m.repo.Status()
+	m.uncommitted = err == nil && len(files) > 0
+	if !m.uncommitted || !m.withUncommitted || m.combined != branchCombined {
+		return
+	}
+	if m.uncommittedTree, err = m.repo.WorkingTree(); err != nil {
+		m.setErr(err)
+	}
+}
+
+// toggleUncommitted includes uncommitted changes in the branch diff, or
+// leaves them out again. The unpushed diff never has them: a push doesn't.
+func (m *Model) toggleUncommitted() {
+	if m.combined != branchCombined {
+		m.setErrText("w shows uncommitted changes in the branch diff: press b for it.")
+		return
+	}
+	m.withUncommitted = !m.withUncommitted
+	m.refreshUncommitted()
 	m.loadCommit()
 }
 
@@ -573,6 +609,12 @@ func (m *Model) combinedDetail(w int) []string {
 	}
 	title := base.Bold(true).Render(fmt.Sprintf(" %d %s%s on ", n, what, plural(n))) +
 		base.Bold(true).Foreground(expFg).Render(m.branch) + base.Bold(true).Render(" combined")
+	switch {
+	case m.uncommittedTree != "":
+		title += dimStyle.Render(" · ") + base.Foreground(yellow).Render("including uncommitted changes")
+	case m.uncommitted:
+		title += dimStyle.Render(" · ") + base.Foreground(yellow).Render("uncommitted changes not included")
+	}
 	return []string{fit(title, w, base), m.withStat(meta, w), sepStyle.Render(strings.Repeat("─", max(w, 0)))}
 }
 

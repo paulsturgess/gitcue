@@ -81,8 +81,15 @@ func fill(lines []string, w, h int) []string {
 	return lines[:h]
 }
 
-// tabLabels are the header's tabs, in tab order, with what's in each.
+// tabLabels are the header's tabs, in tab order, with what's in each. A
+// combined diff takes the tabs' place, as it's neither of them.
 func (m *Model) tabLabels() []string {
+	switch m.combined {
+	case branchCombined:
+		return []string{"Branch diff"}
+	case unpushedCombined:
+		return []string{"Unpushed diff"}
+	}
 	changes, history := "Changes", "History"
 	if n := len(m.files); n > 0 {
 		changes += fmt.Sprintf(" %d", n)
@@ -97,6 +104,9 @@ func (m *Model) tabLabels() []string {
 // above it.
 func (m *Model) tabWidths() []int {
 	w := m.sideWidth()
+	if m.combining() {
+		return []int{w}
+	}
 	return []int{w / 2, w - w/2}
 }
 
@@ -117,7 +127,7 @@ func (m *Model) viewHeader() string {
 	widths := m.tabWidths()
 	for i, l := range m.tabLabels() {
 		st := topBar.Foreground(muted)
-		if tab(i) == m.tab {
+		if tab(i) == m.tab || m.combining() {
 			st = topBar.Background(selBg).Foreground(white).Bold(true)
 		}
 		left += st.Width(widths[i]).Align(lipgloss.Center).Render(ansi.Truncate(l, widths[i], ""))
@@ -174,18 +184,22 @@ func (m *Model) viewStatus() string {
 		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, screen, {"[ ]", "prev/next file"}}
 		if m.combining() {
 			keys = append(keys, m.exitCombinedKey(false))
+			keys = append(keys, m.uncommittedKeys()...)
 		} else {
 			keys = append(keys, [2]string{"y", "copy sha"})
 		}
 		keys = append(keys, m.combinedKeys()...)
-		keys = append(keys, [2]string{"1", "changes"})
+		if !m.combining() {
+			keys = append(keys, [2]string{"1", "changes"})
+		}
 		if !m.fullscreen {
 			keys = append(keys, [][2]string{{"esc", "files"}, {"q", "quit"}}...)
 		}
 	case m.tab == historyTab && m.combining():
 		keys = [][2]string{{"↑↓", "select file"}, {"f", "full screen"}, m.exitCombinedKey(true)}
+		keys = append(keys, m.uncommittedKeys()...)
 		keys = append(keys, m.combinedKeys()...)
-		keys = append(keys, [][2]string{{"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}...)
+		keys = append(keys, [][2]string{{"r", "refresh"}, {"q", "quit"}}...)
 	case m.tab == historyTab && m.focus == filesPane:
 		keys = [][2]string{{"↑↓", "select file"}, {"esc", "commit list"},
 			{"f", "full screen"}, {"y", "copy sha"}}
@@ -238,6 +252,18 @@ func (m *Model) combinedKeys() [][2]string {
 		keys = append(keys, [2]string{"u", "unpushed diff"})
 	}
 	return keys
+}
+
+// uncommittedKeys is the hint for including uncommitted changes in the
+// branch diff, or leaving them out, when there are some.
+func (m *Model) uncommittedKeys() [][2]string {
+	switch {
+	case m.combined != branchCombined || !m.uncommitted:
+		return nil
+	case m.withUncommitted:
+		return [][2]string{{"w", "committed only"}}
+	}
+	return [][2]string{{"w", "include uncommitted"}}
 }
 
 // exitCombinedKey is the hint for leaving the combined diff showing.

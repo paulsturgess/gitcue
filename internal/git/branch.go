@@ -2,6 +2,8 @@ package git
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -185,4 +187,32 @@ func (r *Repo) defaultBranch() string {
 		}
 	}
 	return ""
+}
+
+// WorkingTree writes a tree of the working tree as committing everything
+// would leave it, untracked files included, so the branch diff can show
+// uncommitted changes. A copy of the index takes the add, not the real one.
+func (r *Repo) WorkingTree() (string, error) {
+	index, err := r.git("", "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp("", "gitcue-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	tmp := filepath.Join(dir, "index")
+	// Starting from the real index lets git skip files it knows are unchanged.
+	if data, err := os.ReadFile(strings.TrimSpace(index)); err == nil {
+		if err := os.WriteFile(tmp, data, 0o600); err != nil {
+			return "", err
+		}
+	}
+	env := []string{"GIT_INDEX_FILE=" + tmp}
+	if _, err := runEnv(r.Root, "", env, "add", "-A"); err != nil {
+		return "", err
+	}
+	tree, err := runEnv(r.Root, "", env, "write-tree")
+	return strings.TrimSpace(tree), err
 }

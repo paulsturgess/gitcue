@@ -119,6 +119,9 @@ type Model struct {
 	branchBase       *git.BranchBase // nil when HEAD has no branch commits of its own
 	noBranchBase     string          // why branchBase is nil
 	combined         combinedView
+	uncommitted      bool          // the working tree has changes to commit
+	withUncommitted  bool          // the branch diff includes them
+	uncommittedTree  string        // the working tree as a tree, when the branch diff includes it
 	outgoing         *git.Outgoing // what a push would add, loaded for the unpushed diff
 	noOutgoing       string        // why outgoing is nil
 	shownKey         string        // commitKey of what commitFiles were loaded from

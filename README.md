@@ -48,7 +48,7 @@ so `git cue` works too.
 
 | Where | Key | Action |
 |---|---|---|
-| Anywhere | `1` / `2` | Show the Changes / History tab (or click the tab) |
+| Anywhere | `1` / `2` | Show the Changes / History tab (or click the tab). Not in a branch or unpushed diff: `esc` leaves it first |
 | | `space` / `s` | Toggle the selected file (file list) or the line under the cursor (diff) |
 | | `a` | Stage every file, or unstage them all if they're all already fully staged |
 | | `tab` | Switch between the file list and the diff |
@@ -90,10 +90,14 @@ gitcue picks the other branch, local or remote, that it's fewest commits
 ahead of, leaving out branches made from it.
 
 `b` (anywhere) shows the branch diff: all the branch's commits combined,
-compared with where it forked from that branch. Its files replace the commit
-list, and the details above the diff say which branch it's compared with.
-`b` or `esc` in the file list goes back to the commits. It isn't available on
-the default branch.
+compared with where it forked from that branch. A Branch diff tab replaces
+the Changes and History tabs, its files replace the commit list, and the
+details above the diff say which branch it's compared with. It shows only
+what's committed, and says so when you have uncommitted changes: `w` adds
+them, staged or not, untracked files included, and `w` again takes them out.
+Your staging is left as it is. `b` or `esc`
+in the file list, or clicking the tab, goes back to the commits; `1` and `2`
+do nothing until you do. It isn't available on the default branch.
 
 `u` (anywhere, `main` included) shows the unpushed diff in the same way: what
 a push would add to the upstream. Changes from the branch it was made from are

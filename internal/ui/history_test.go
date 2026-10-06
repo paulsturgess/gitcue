@@ -287,6 +287,55 @@ func TestBranchDiff(t *testing.T) {
 	}
 }
 
+func TestBranchDiffTab(t *testing.T) {
+	m, dir := setup(t)
+	commitAll(m, "Second", "")
+	gitIn(t, dir, "switch", "-qc", "feature")
+	commitFile(t, dir, "b.txt", "b\n", "Feature")
+	gitIn(t, dir, "rm", "-q", "b.txt")
+	m.Update(tea.FocusMsg{})
+	key(m, "b")
+	header := ansi.Strip(m.viewHeader())
+	if !strings.Contains(header, "Branch diff") || strings.Contains(header, "History") {
+		t.Fatalf("a Branch diff tab should replace Changes and History: %q", header)
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "uncommitted changes not included") {
+		t.Errorf("the staged removal of b.txt isn't in the branch diff, so it should say so:\n%s", view)
+	}
+
+	key(m, "1")
+	key(m, "2")
+	if m.tab != historyTab || !m.combining() {
+		t.Fatal("1 and 2 should do nothing in the branch diff: esc leaves it")
+	}
+
+	if !strings.Contains(ansi.Strip(m.viewStatus()), "w include uncommitted") {
+		t.Errorf("w should be offered while there are uncommitted changes: %q", ansi.Strip(m.viewStatus()))
+	}
+	key(m, "w")
+	if len(m.commitFiles) != 0 || !strings.Contains(ansi.Strip(m.View()), "including uncommitted changes") {
+		t.Fatalf("with the removal included, the branch adds nothing: %+v", m.commitFiles)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "c.txt"), []byte("c\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, dir, "add", "c.txt")
+	gitIn(t, dir, "commit", "-qm", "Another", "--", "c.txt") // leaving b.txt's removal staged
+	m.Update(tea.FocusMsg{})
+	if len(m.commitFiles) != 1 || m.commitFiles[0].Path != "c.txt" {
+		t.Fatalf("a refresh should keep including uncommitted changes: %+v", m.commitFiles)
+	}
+	key(m, "w")
+	if len(m.commitFiles) != 2 || m.commitFiles[0].Path != "b.txt" {
+		t.Fatalf("w again should leave the removal out: %+v", m.commitFiles)
+	}
+
+	click(m, 1, 0)
+	if m.tab != historyTab || m.combining() {
+		t.Fatal("clicking the Branch diff tab should go back to the commits")
+	}
+}
+
 func TestBranchDiffHint(t *testing.T) {
 	m, dir := setup(t)
 	commitAll(m, "Second", "")

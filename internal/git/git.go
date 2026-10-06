@@ -51,8 +51,16 @@ var diffConfig = []string{
 }
 
 func run(dir, stdin string, args ...string) (string, error) {
+	return runEnv(dir, stdin, nil, args...)
+}
+
+// runEnv is run with env added to git's environment.
+func runEnv(dir, stdin string, env []string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
