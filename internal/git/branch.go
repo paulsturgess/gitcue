@@ -1,6 +1,7 @@
 package git
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -31,19 +32,23 @@ func (r *Repo) BranchBase() (*BranchBase, error) {
 	if cur == def {
 		return nil, &NoBaseError{cur + " is the default branch: the branch diff is for branches made from it."}
 	}
-	refs, err := r.git("", "for-each-ref", "--format=%(refname)%00%(refname:short)%00%(symref)", "refs/heads", "refs/remotes")
+	// ahead-behind counts for every branch in one walk: one git command per
+	// branch is far too slow in a repository with a long history and many.
+	refs, err := r.git("", "for-each-ref", "--format=%(refname)%00%(refname:short)%00%(symref)%00%(ahead-behind:HEAD)", "refs/heads", "refs/remotes")
 	if err != nil {
+		if strings.Contains(err.Error(), "ahead-behind") {
+			return nil, &NoBaseError{"The branch diff needs git 2.41 or later."}
+		}
 		return nil, err
 	}
 	upstream, _ := r.git("", "rev-parse", "--symbolic-full-name", "-q", "@{upstream}")
 	upstream = strings.TrimSpace(upstream)
-	pastTips := r.pastTips(cur)
 
 	var cands []baseCandidate
 	others := false
 	for _, line := range strings.Split(strings.TrimSpace(refs), "\n") {
 		p := strings.Split(line, "\x00")
-		if len(p) != 3 || p[2] != "" || p[0] == "refs/heads/"+cur || p[0] == upstream {
+		if len(p) != 4 || p[2] != "" || p[0] == "refs/heads/"+cur || p[0] == upstream {
 			continue
 		}
 		name, remote := p[1], strings.HasPrefix(p[0], "refs/remotes/")
@@ -54,17 +59,13 @@ func (r *Repo) BranchBase() (*BranchBase, error) {
 			continue
 		}
 		others = true
-		out, err := r.git("", "rev-list", "--count", p[0]+"..HEAD")
-		if err != nil {
-			return nil, err
-		}
-		ahead, _ := strconv.Atoi(strings.TrimSpace(out))
-		if ahead == 0 { // HEAD is already on it, so it can't be where HEAD came from
+		counts := strings.Fields(p[3]) // its commits HEAD lacks, then HEAD's it lacks
+		if len(counts) != 2 {
 			continue
 		}
-		fork, err := r.git("", "merge-base", p[0], "HEAD")
-		if err != nil {
-			return nil, err
+		ahead, _ := strconv.Atoi(counts[1])
+		if ahead == 0 { // HEAD is already on it, so it can't be where HEAD came from
+			continue
 		}
 		rank := 0
 		if name != def {
@@ -73,48 +74,48 @@ func (r *Repo) BranchBase() (*BranchBase, error) {
 		if remote {
 			rank += 2
 		}
-		cands = append(cands, baseCandidate{p[1], ahead, rank, pastTips[strings.TrimSpace(fork)]})
-	}
-	best := pickBase(cands, false)
-	if best == "" {
-		// Every candidate looks made from this branch: the reflog may be
-		// misleading, after a reset say, so ignore it.
-		best = pickBase(cands, true)
+		cands = append(cands, baseCandidate{p[0], p[1], ahead, rank})
 	}
 	switch {
 	case !others:
 		return nil, &NoBaseError{"There's no other branch to compare " + cur + " with."}
-	case best == "":
+	case len(cands) == 0:
 		return nil, &NoBaseError{cur + " has no commits that aren't on another branch."}
 	}
-	return r.branchBase(best)
+	sort.SliceStable(cands, func(i, j int) bool {
+		a, b := cands[i], cands[j]
+		return a.ahead < b.ahead || a.ahead == b.ahead && a.rank < b.rank
+	})
+
+	pastTips := r.pastTips(cur)
+	firstFork := ""
+	for _, c := range cands {
+		fork, err := r.git("", "merge-base", c.ref, "HEAD")
+		if err != nil {
+			return nil, err
+		}
+		fork = strings.TrimSpace(fork)
+		if !pastTips[fork] {
+			return r.branchBase(c, fork)
+		}
+		if firstFork == "" {
+			firstFork = fork
+		}
+	}
+	// Every candidate looks made from this branch: the reflog may be
+	// misleading, after a reset say, so ignore it.
+	return r.branchBase(cands[0], firstFork)
 }
 
 type baseCandidate struct {
-	name  string
-	ahead int  // commits HEAD is ahead of it
-	rank  int  // lower wins a tie
-	child bool // it forks from a commit this branch was once at, so was made from it
-}
-
-func pickBase(cands []baseCandidate, withChildren bool) string {
-	var best *baseCandidate
-	for i, c := range cands {
-		if c.child && !withChildren {
-			continue
-		}
-		if best == nil || c.ahead < best.ahead || c.ahead == best.ahead && c.rank < best.rank {
-			best = &cands[i]
-		}
-	}
-	if best == nil {
-		return ""
-	}
-	return best.name
+	ref, name string
+	ahead     int // commits HEAD is ahead of it
+	rank      int // lower wins a tie
 }
 
 // pastTips are the commits a branch has pointed at since it was made, from
-// its reflog. The commit it was made at isn't one: that's where its base is.
+// its reflog. A branch forking at one was made from this one, so isn't its
+// base. The commit it was made at isn't one: that's where its base is.
 func (r *Repo) pastTips(branch string) map[string]bool {
 	out, _ := r.git("", "reflog", "show", "--format=%H", "refs/heads/"+branch, "--")
 	hashes := strings.Fields(out)
@@ -125,12 +126,8 @@ func (r *Repo) pastTips(branch string) map[string]bool {
 	return tips
 }
 
-func (r *Repo) branchBase(name string) (*BranchBase, error) {
-	fork, err := r.git("", "merge-base", name, "HEAD")
-	if err != nil {
-		return nil, err
-	}
-	hashes, err := r.git("", "rev-list", name+"..HEAD")
+func (r *Repo) branchBase(c baseCandidate, fork string) (*BranchBase, error) {
+	hashes, err := r.git("", "rev-list", c.ref+"..HEAD")
 	if err != nil {
 		return nil, err
 	}
@@ -138,11 +135,11 @@ func (r *Repo) branchBase(name string) (*BranchBase, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &BranchBase{Name: name, Commits: map[string]bool{}}
+	b := &BranchBase{Name: c.name, Commits: map[string]bool{}}
 	for _, h := range strings.Fields(hashes) {
 		b.Commits[h] = true
 	}
-	b.Combined = Commit{Hash: r.Head(), Short: strings.TrimSpace(short), Parents: []string{strings.TrimSpace(fork)}}
+	b.Combined = Commit{Hash: r.Head(), Short: strings.TrimSpace(short), Parents: []string{fork}}
 	return b, nil
 }
 
