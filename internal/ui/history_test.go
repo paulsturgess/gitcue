@@ -113,9 +113,9 @@ func TestHistoryNavigation(t *testing.T) {
 	if m.tab != changesTab || m.focus != filesPane || m.rows[0].text != "No changes. Working tree clean." {
 		t.Fatal("1 should show Changes")
 	}
-	key(m, "2")
+	key(m, "4")
 	if m.tab != historyTab || m.commitSel != 1 || !m.fd.NewFile {
-		t.Fatal("2 should return to History with the same commit selected")
+		t.Fatal("4 should return to History with the same commit selected")
 	}
 
 	// Mouse: the first commit is at the top of the list.
@@ -131,10 +131,24 @@ func TestHistoryNavigation(t *testing.T) {
 	if m.tab != changesTab {
 		t.Fatal("clicking the Changes tab should show it")
 	}
-	click(m, m.sideWidth()-1, 0)
-	if m.tab != historyTab {
+	click(m, tabX(m, historyHeader), 0)
+	if m.currentTab() != historyHeader {
 		t.Fatal("clicking the History tab should show it")
 	}
+	click(m, tabX(m, branchHeader), 0)
+	if m.currentTab() != branchHeader {
+		t.Fatal("clicking the Branch tab should show it, even with nothing to show")
+	}
+}
+
+// tabX is the x of a header tab's label.
+func tabX(m *Model, want headerTab) int {
+	for x := range m.width {
+		if t, ok := m.tabAt(x); ok && t == want {
+			return x
+		}
+	}
+	return -1
 }
 
 func TestHistoryDragCopies(t *testing.T) {
@@ -160,7 +174,7 @@ func TestHistoryShowsUnpushed(t *testing.T) {
 	if !m.unpushed[m.commits[0].Hash] || m.unpushed[m.commits[1].Hash] {
 		t.Fatalf("only the new commit is unpushed: %v", m.unpushed)
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "History ↑1") || !strings.Contains(view, "↑ Test") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Unpushed ↑1") || !strings.Contains(view, "↑ Test") {
 		t.Fatalf("History should mark the unpushed commit:\n%s", view)
 	}
 
@@ -228,9 +242,10 @@ func TestHistoryMarksBranchCommits(t *testing.T) {
 func TestBranchDiff(t *testing.T) {
 	m, dir := setup(t)
 	commitAll(m, "Second", "")
-	key(m, "b")
-	if m.combining() || !m.msgErr || !strings.Contains(m.msg, "default branch") {
-		t.Fatalf("main has no branch diff: %q", m.msg)
+	key(m, "3")
+	if view := ansi.Strip(m.View()); m.combined != branchCombined || !strings.Contains(view, "No branch diff to view") ||
+		!strings.Contains(view, "default branch") {
+		t.Fatalf("main has no branch diff, and the Branch tab should say why:\n%s", view)
 	}
 
 	// Two commits on the branch change the same line.
@@ -239,9 +254,9 @@ func TestBranchDiff(t *testing.T) {
 	commitFile(t, dir, "b.txt", "two\n", "Second edit")
 	commitFile(t, dir, "c.txt", "c\n", "Third")
 	key(m, "1")
-	key(m, "b")
+	key(m, "3")
 	if m.tab != historyTab || !m.combining() || m.focus != filesPane {
-		t.Fatalf("b should show the branch diff in History (tab %v, focus %v)", m.tab, m.focus)
+		t.Fatalf("3 should show the branch diff in History (tab %v, focus %v)", m.tab, m.focus)
 	}
 	if len(m.commitFiles) != 2 || m.commitFiles[0].Path != "b.txt" || !m.fd.NewFile {
 		t.Fatalf("the branch adds b.txt and c.txt: %+v", m.commitFiles)
@@ -269,21 +284,20 @@ func TestBranchDiff(t *testing.T) {
 	}
 
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if m.combining() || m.focus != commitsPane || m.currentCommit().Subject != "Second" || m.commitFiles[0].Path != "a.txt" {
-		t.Fatal("esc from the files should go back to the selected commit, still Second")
+	if m.combined != branchCombined || m.focus != filesPane {
+		t.Fatal("esc shouldn't leave the Branch tab")
 	}
-	key(m, "b")
-	key(m, "b")
-	if m.combining() {
-		t.Fatal("b should toggle the branch diff off")
+	key(m, "4")
+	if m.combining() || m.focus != commitsPane || m.currentCommit().Subject != "Second" || m.commitFiles[0].Path != "a.txt" {
+		t.Fatal("4 should go back to the selected commit, still Second")
 	}
 
-	// Leaving the branch for main takes the branch diff with it.
-	key(m, "b")
+	// Leaving the branch for main leaves the Branch tab with nothing to show.
+	key(m, "3")
 	gitIn(t, dir, "switch", "-q", "main")
 	m.Update(tea.FocusMsg{})
-	if m.combining() || m.focus != commitsPane || m.commits[0].Subject != "Second" {
-		t.Fatal("switching to main should go back to its commits")
+	if m.combined != branchCombined || len(m.commitFiles) != 0 || !strings.Contains(ansi.Strip(m.View()), "default branch") {
+		t.Fatal("switching to main should say there's no branch diff")
 	}
 }
 
@@ -294,19 +308,15 @@ func TestBranchDiffTab(t *testing.T) {
 	commitFile(t, dir, "b.txt", "b\n", "Feature")
 	gitIn(t, dir, "rm", "-q", "b.txt")
 	m.Update(tea.FocusMsg{})
-	key(m, "b")
+	key(m, "3")
 	header := ansi.Strip(m.viewHeader())
-	if !strings.Contains(header, "Branch diff") || strings.Contains(header, "History") {
-		t.Fatalf("a Branch diff tab should replace Changes and History: %q", header)
+	for _, want := range []string{"Changes", "Unpushed", "Branch 1", "History"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("the header should show %q: %q", want, header)
+		}
 	}
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "uncommitted changes not included") {
 		t.Errorf("the staged removal of b.txt isn't in the branch diff, so it should say so:\n%s", view)
-	}
-
-	key(m, "1")
-	key(m, "2")
-	if m.tab != historyTab || !m.combining() {
-		t.Fatal("1 and 2 should do nothing in the branch diff: esc leaves it")
 	}
 
 	if !strings.Contains(ansi.Strip(m.viewKeys()), "w include uncommitted") {
@@ -330,43 +340,35 @@ func TestBranchDiffTab(t *testing.T) {
 		t.Fatalf("w again should leave the removal out: %+v", m.commitFiles)
 	}
 
-	click(m, 1, 0)
+	click(m, tabX(m, historyHeader), 0)
 	if m.tab != historyTab || m.combining() {
-		t.Fatal("clicking the Branch diff tab should go back to the commits")
+		t.Fatal("clicking the History tab should go back to the commits")
 	}
 }
 
-func TestBranchDiffHint(t *testing.T) {
+func TestUnavailableTabsDimmed(t *testing.T) {
 	m, dir := setup(t)
 	commitAll(m, "Second", "")
 	key(m, "1")
-	if strings.Contains(ansi.Strip(m.viewKeys()), "branch diff") {
-		t.Fatal("main has no branch diff to offer")
+	if m.tabAvailable(branchHeader) || m.tabAvailable(unpushedHeader) {
+		t.Fatal("main has no branch diff, and nothing to push")
+	}
+	if !strings.Contains(m.viewHeader(), m.tabStyle(branchHeader).Render("Branch")) {
+		t.Fatal("the Branch tab should be dimmed")
 	}
 	gitIn(t, dir, "switch", "-qc", "feature")
 	commitFile(t, dir, "b.txt", "b\n", "Feature")
 	m.Update(tea.FocusMsg{})
-	m.Update(tea.WindowSizeMsg{Width: 200, Height: 60}) // so no hints are cut off
-	for _, focus := range []pane{filesPane, diffPane} {
-		m.focus = focus
-		if !strings.Contains(ansi.Strip(m.viewKeys()), "b branch diff") {
-			t.Fatalf("Changes should offer the branch diff with focus on %v:\n%s", focus, ansi.Strip(m.viewKeys()))
-		}
-	}
-	key(m, "2")
-	for _, focus := range []pane{commitsPane, filesPane, diffPane} {
-		m.focus = focus
-		if !strings.Contains(ansi.Strip(m.viewKeys()), "b branch diff") {
-			t.Fatalf("History should offer the branch diff with focus on %v", focus)
-		}
+	if !m.tabAvailable(branchHeader) {
+		t.Fatal("Changes should notice the branch diff on a refresh")
 	}
 }
 
 func TestUnpushedDiff(t *testing.T) {
 	m, dir := setup(t)
 	commitAll(m, "Second", "")
-	key(m, "u")
-	if m.combining() || !m.msgErr {
+	key(m, "2")
+	if !strings.Contains(ansi.Strip(m.View()), "No unpushed changes to view") {
 		t.Fatal("with no remote there's no unpushed diff")
 	}
 	remote := t.TempDir()
@@ -379,35 +381,29 @@ func TestUnpushedDiff(t *testing.T) {
 	commitFile(t, dir, "c.txt", "c\n", "Not pushed")
 	m.Update(tea.WindowSizeMsg{Width: 200, Height: 60})
 
-	key(m, "u")
+	key(m, "2")
 	if m.combined != unpushedCombined || m.focus != filesPane || len(m.commitFiles) != 1 || m.commitFiles[0].Path != "c.txt" {
 		t.Fatalf("u should show only the unpushed c.txt: %+v", m.commitFiles)
 	}
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"1 unpushed commit on", "Compared with origin/feature, leaving out changes from main", "u/esc exit unpushed diff", "b branch diff"} {
+	for _, want := range []string{"1 unpushed commit on", "Compared with origin/feature, leaving out changes from main", "Unpushed ↑1", "Branch 2"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the unpushed diff should show %q:\n%s", want, view)
 		}
 	}
 
-	key(m, "b")
+	key(m, "3")
 	if m.combined != branchCombined || len(m.commitFiles) != 2 {
-		t.Fatalf("b should switch to the whole branch: %+v", m.commitFiles)
-	}
-	key(m, "u")
-	key(m, "u")
-	if m.combining() || m.focus != commitsPane {
-		t.Fatal("u should toggle the unpushed diff off")
+		t.Fatalf("3 should switch to the whole branch: %+v", m.commitFiles)
 	}
 
-	key(m, "u")
+	key(m, "2")
 	gitIn(t, dir, "push", "-q")
 	m.Update(tea.FocusMsg{})
-	if m.combining() || len(m.unpushed) != 0 {
-		t.Fatal("pushing elsewhere should leave the unpushed diff, with nothing left to show")
+	if m.combined != unpushedCombined || len(m.unpushed) != 0 || len(m.commitFiles) != 0 {
+		t.Fatal("pushing elsewhere should leave nothing to show")
 	}
-	key(m, "u")
-	if m.combining() || !strings.Contains(m.msg, "Nothing to push") {
-		t.Fatalf("u with everything pushed should say so: %q", m.msg)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "No unpushed changes to view") {
+		t.Fatalf("the Unpushed tab should say there's nothing to push:\n%s", view)
 	}
 }

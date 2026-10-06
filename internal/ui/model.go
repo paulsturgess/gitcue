@@ -32,6 +32,17 @@ const (
 
 type tab int
 
+// headerTab is a tab in the header. Unpushed and Branch are History's commits
+// combined, so they're shown with tab set to historyTab.
+type headerTab int
+
+const (
+	changesHeader headerTab = iota
+	unpushedHeader
+	branchHeader
+	historyHeader
+)
+
 const (
 	changesTab tab = iota
 	historyTab
@@ -487,8 +498,7 @@ func (m *Model) leftWidth() int {
 	return m.sideWidth()
 }
 
-// sideWidth is the width of the list on the left when it's shown. The
-// header's tabs span it even in full screen, so they don't move.
+// sideWidth is the width of the list on the left when it's shown.
 func (m *Model) sideWidth() int {
 	if m.width < 60 {
 		return m.width / 3

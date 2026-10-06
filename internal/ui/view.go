@@ -81,41 +81,41 @@ func fill(lines []string, w, h int) []string {
 	return lines[:h]
 }
 
-// tabLabels are the header's tabs, in tab order, with what's in each. A
-// combined diff takes the tabs' place, as it's neither of them.
+// tabLabels are the header's tabs, in tab order, with what's in each.
 func (m *Model) tabLabels() []string {
-	switch m.combined {
-	case branchCombined:
-		return []string{"Branch diff"}
-	case unpushedCombined:
-		return []string{"Unpushed diff"}
-	}
-	changes, history := "Changes", "History"
+	changes, unpushed, branch := "Changes", "Unpushed", "Branch"
 	if n := len(m.files); n > 0 {
 		changes += fmt.Sprintf(" %d", n)
 	}
 	if n := len(m.unpushed); n > 0 {
-		history += fmt.Sprintf(" ↑%d", n)
+		unpushed += fmt.Sprintf(" ↑%d", n)
 	}
-	return []string{changes, history}
+	if m.branchBase != nil {
+		branch += fmt.Sprintf(" %d", len(m.branchBase.Commits))
+	}
+	return []string{changes, unpushed, branch, "History"}
 }
 
-// tabWidths splits the side list's width between the tabs, so they sit
-// above it.
-func (m *Model) tabWidths() []int {
-	w := m.sideWidth()
-	if m.combining() {
-		return []int{w}
+// tabStyle draws a header tab: highlighted when it's showing, and dimmed
+// when it has nothing to show.
+func (m *Model) tabStyle(t headerTab) lipgloss.Style {
+	st := topBar.Padding(0, 2)
+	switch {
+	case t == m.currentTab():
+		return st.Background(selBg).Foreground(white).Bold(true)
+	case !m.tabAvailable(t):
+		return st.Foreground(faint)
 	}
-	return []int{w / 2, w - w/2}
+	return st.Foreground(muted)
 }
 
 // tabAt returns the tab whose header label is at x.
-func (m *Model) tabAt(x int) (tab, bool) {
+func (m *Model) tabAt(x int) (headerTab, bool) {
 	pos := 0
-	for i, w := range m.tabWidths() {
+	for i, l := range m.tabLabels() {
+		w := lipgloss.Width(m.tabStyle(headerTab(i)).Render(l))
 		if x >= pos && x < pos+w {
-			return tab(i), true
+			return headerTab(i), true
 		}
 		pos += w
 	}
@@ -124,27 +124,18 @@ func (m *Model) tabAt(x int) (tab, bool) {
 
 func (m *Model) viewHeader() string {
 	left := ""
-	widths := m.tabWidths()
 	for i, l := range m.tabLabels() {
-		st := topBar.Foreground(muted)
-		if tab(i) == m.tab || m.combining() {
-			st = topBar.Background(selBg).Foreground(white).Bold(true)
-		}
-		left += st.Width(widths[i]).Align(lipgloss.Center).Render(ansi.Truncate(l, widths[i], ""))
+		left += m.tabStyle(headerTab(i)).Render(l)
 	}
-	// The repo and branch sit above the pane right of the list.
-	left += topBar.Render("  ") + topBar.Bold(true).Render(filepath.Base(m.repo.Root)) +
-		topBar.Foreground(muted).Render(" on ") + branchSt.Render(m.branch)
-	right := appNameSt.Render("gitcue ")
+	right := topBar.Bold(true).Render(filepath.Base(m.repo.Root)) +
+		topBar.Foreground(muted).Render(" on ") + branchSt.Render(m.branch) + topBar.Render(" ")
 	gap := m.width - ansi.StringWidth(left) - ansi.StringWidth(right)
-	if gap < 1 { // too narrow for both: the repo and branch matter more
+	if gap < 1 { // too narrow for both: the tabs matter more
 		return fit(left, m.width, topBar)
 	}
 	return left + topBar.Render(strings.Repeat(" ", gap)) + right
 }
 
-// viewStatus is the status line, for messages and questions, above the key
-// hints. It's always shown, so a message never moves or hides anything.
 func (m *Model) viewStatus() string {
 	if m.confirmQuit {
 		return fit(statusBar.Foreground(yellow).Bold(true).Render(" You have an unfinished commit message. Quit anyway?"), m.width, statusBar)
@@ -203,37 +194,29 @@ func (m *Model) keyHints() (local, global [][2]string) {
 		local = append(local, [][2]string{{"drag", "copy"}, {"o/esc", "close preview"}, {"[ ]", "prev/next file"}}...)
 		return local, nil
 	case m.tab == historyTab && m.focus == diffPane:
-		local = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, m.fullscreenKey(), {"[ ]", "prev/next file"}}
-		if m.combining() {
-			local = append(local, m.uncommittedKeys()...)
-			global = append(global, m.exitCombinedKey(false))
-		} else {
-			local = append(local, [2]string{"y", "copy sha"})
-		}
+		local = append([][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, m.fullscreenKey(), {"[ ]", "prev/next file"}},
+			m.shownCommitKeys()...)
 		if !m.fullscreen {
 			local = append(local, [2]string{"esc", "files"})
 		}
-		if !m.combining() {
-			local = append(local, [2]string{"1", "changes"})
-		}
-		global = append(global, m.combinedKeys()...)
+		local = append(local, tabKey)
 		if !m.fullscreen {
 			global = append(global, [2]string{"q", "quit"})
 		}
 	case m.tab == historyTab && m.combining():
-		local = append([][2]string{{"↑↓", "select file"}, {"f", "full screen"}}, m.uncommittedKeys()...)
-		global = append([][2]string{m.exitCombinedKey(true)}, m.combinedKeys()...)
-		global = append(global, [][2]string{{"r", "refresh"}, {"q", "quit"}}...)
+		local = append([][2]string{{"↑↓", "select file"}, {"f", "full screen"}}, m.shownCommitKeys()...)
+		local = append(local, tabKey)
+		global = [][2]string{{"r", "refresh"}, {"q", "quit"}}
 	case m.tab == historyTab && m.focus == filesPane:
-		local = [][2]string{{"↑↓", "select file"}, {"esc", "commit list"}, {"f", "full screen"}, {"y", "copy sha"}, {"1", "changes"}}
-		global = append(m.combinedKeys(), [2]string{"q", "quit"})
+		local = [][2]string{{"↑↓", "select file"}, {"esc", "commit list"}, {"f", "full screen"}, {"y", "copy sha"}, tabKey}
+		global = [][2]string{{"q", "quit"}}
 	case m.tab == historyTab:
-		local = [][2]string{{"↑↓", "select commit"}, {"tab", "next pane"}, {"f", "full screen"}, {"y", "copy sha"}, {"1", "changes"}}
-		global = append(m.combinedKeys(), [][2]string{{"r", "refresh"}, {"q", "quit"}}...)
+		local = [][2]string{{"↑↓", "select commit"}, {"tab", "next pane"}, {"f", "full screen"}, {"y", "copy sha"}, tabKey}
+		global = [][2]string{{"r", "refresh"}, {"q", "quit"}}
 	case m.focus == diffPane:
 		local = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", "toggle line"},
-			{"e/E", "expand"}, m.fullscreenKey(), {"[ ]", "prev/next file"}}
-		global = append([][2]string{{"c", "commit"}}, m.combinedKeys()...)
+			{"e/E", "expand"}, m.fullscreenKey(), {"[ ]", "prev/next file"}, tabKey}
+		global = [][2]string{{"c", "commit"}}
 		if !m.fullscreen {
 			global = append(global, [2]string{"q", "quit"})
 		}
@@ -242,9 +225,8 @@ func (m *Model) keyHints() (local, global [][2]string) {
 		if m.canPreview() {
 			local = append(local, [2]string{"o", "open"})
 		}
-		local = append(local, [][2]string{{"f", "full screen"}, {"2", "history"}}...)
-		global = append([][2]string{{"c", "commit"}}, m.combinedKeys()...)
-		global = append(global, [][2]string{{"r", "refresh"}, {"q", "quit"}}...)
+		local = append(local, [][2]string{{"f", "full screen"}, tabKey}...)
+		global = [][2]string{{"c", "commit"}, {"r", "refresh"}, {"q", "quit"}}
 	}
 	return local, global
 }
@@ -256,41 +238,21 @@ func (m *Model) fullscreenKey() [2]string {
 	return [2]string{"f", "full screen"}
 }
 
-// combinedKeys are the hints for the combined diffs there are to show,
-// other than the one showing.
-func (m *Model) combinedKeys() [][2]string {
-	var keys [][2]string
-	if m.branchBase != nil && m.combined != branchCombined {
-		keys = append(keys, [2]string{"b", "branch diff"})
-	}
-	if len(m.unpushed) > 0 && m.combined != unpushedCombined {
-		keys = append(keys, [2]string{"u", "unpushed diff"})
-	}
-	return keys
-}
+// tabKey is the hint for switching tab.
+var tabKey = [2]string{"1-4", "tabs"}
 
-// uncommittedKeys is the hint for including uncommitted changes in the
-// branch diff, or leaving them out, when there are some.
-func (m *Model) uncommittedKeys() [][2]string {
+// shownCommitKeys are the hints for what History is showing: copying a
+// commit's SHA, or including uncommitted changes in the branch diff.
+func (m *Model) shownCommitKeys() [][2]string {
 	switch {
-	case m.combined != branchCombined || !m.uncommitted:
+	case !m.combining():
+		return [][2]string{{"y", "copy sha"}}
+	case m.combined != branchCombined || !m.uncommitted || m.branchBase == nil:
 		return nil
 	case m.withUncommitted:
 		return [][2]string{{"w", "committed only"}}
 	}
 	return [][2]string{{"w", "include uncommitted"}}
-}
-
-// exitCombinedKey is the hint for leaving the combined diff showing.
-func (m *Model) exitCombinedKey(withEsc bool) [2]string {
-	k, name := "b", "branch diff"
-	if m.combined == unpushedCombined {
-		k, name = "u", "unpushed diff"
-	}
-	if withEsc {
-		k += "/esc"
-	}
-	return [2]string{k, "exit " + name}
 }
 
 func (m *Model) viewFiles(w, h int) []string {

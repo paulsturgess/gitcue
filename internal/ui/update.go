@@ -34,9 +34,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.handleMouse(tea.MouseEvent(msg))
 		case m.confirmQuit:
 		case msg.Y == 0 && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
-			if t, ok := m.tabAt(msg.X); ok && m.combining() {
-				m.leaveCombined()
-			} else if ok {
+			if t, ok := m.tabAt(msg.X); ok {
 				m.showTab(t)
 			}
 		case m.previewing:
@@ -85,11 +83,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		return tea.Quit
-	case "1", "2":
-		if m.combining() { // esc is the way out, so a stray key can't lose the place
-			return nil
-		}
-		m.showTab(map[string]tab{"1": changesTab, "2": historyTab}[msg.String()])
+	case "1", "2", "3", "4":
+		m.showTab(headerTab(msg.String()[0] - '1'))
 	case "f":
 		m.fullscreen = !m.fullscreen
 		m.focus = diffPane
@@ -114,10 +109,6 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	case "enter", "right", "l":
 		m.focusStep(1, false)
 	case "esc", "left", "h":
-		if history && m.combining() && m.focus == filesPane {
-			m.leaveCombined()
-			return nil
-		}
 		m.focusStep(-1, false)
 		m.fullscreen = false
 	case "r":
@@ -129,15 +120,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		m.openPreview()
-	case "b":
-		m.toggleCombined(branchCombined)
-	case "u":
-		m.toggleCombined(unpushedCombined)
 	case "w":
 		m.toggleUncommitted()
 	case "y":
 		if !history {
-			m.setErrText("Press 2 for History, then y copies the selected commit's SHA.")
+			m.setErrText("Press 4 for History, then y copies the selected commit's SHA.")
 			return nil
 		}
 		m.copyCommitHash()
@@ -189,7 +176,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 // and moving between files.
 func (m *Model) handlePreviewKey(msg tea.KeyMsg) bool {
 	switch msg.String() {
-	case "q", "ctrl+c", "r", "[", "]", "1", "2":
+	case "q", "ctrl+c", "r", "[", "]", "1", "2", "3", "4":
 		return false
 	case "o", " ", "esc":
 		m.closePreview()

@@ -48,7 +48,6 @@ var (
 	dimStyle    = base.Foreground(muted)
 	sepStyle    = base.Foreground(boxBorder)
 	topBar      = lipgloss.NewStyle().Background(topBg).Foreground(fg)
-	appNameSt   = topBar.Foreground(accent).Bold(true)
 	branchSt    = lipgloss.NewStyle().Background(branchBg).Foreground(expFg).Padding(0, 1)
 	markerStyle = base.Foreground(accent)
 	statusBar   = topBar

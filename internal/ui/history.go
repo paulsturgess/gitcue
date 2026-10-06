@@ -16,12 +16,41 @@ import (
 // files, so the diff keeps most of the screen.
 const maxDescLines = 6
 
-func (m *Model) showTab(t tab) {
-	if t == historyTab {
-		m.showHistory()
-	} else {
+func (m *Model) showTab(t headerTab) {
+	switch t {
+	case changesHeader:
 		m.showChanges()
+	case unpushedHeader:
+		m.showCombined(unpushedCombined)
+	case branchHeader:
+		m.showCombined(branchCombined)
+	default:
+		m.showCommits()
 	}
+}
+
+// currentTab is the header tab showing.
+func (m *Model) currentTab() headerTab {
+	switch {
+	case m.tab == changesTab:
+		return changesHeader
+	case m.combined == unpushedCombined:
+		return unpushedHeader
+	case m.combined == branchCombined:
+		return branchHeader
+	}
+	return historyHeader
+}
+
+// showCommits shows History's commits, one at a time.
+func (m *Model) showCommits() {
+	if m.tab == historyTab && !m.combining() {
+		return
+	}
+	m.showHistory()
+	m.combined, m.focus, m.fullscreen = noCombined, commitsPane, false
+	m.refreshUncommitted()
+	m.loadCommit()
 }
 
 func (m *Model) showChanges() {
@@ -97,9 +126,6 @@ func (m *Model) refreshHistory() {
 	m.refreshBranchBase()
 	if m.combined == unpushedCombined {
 		m.refreshOutgoing()
-	}
-	if m.combining() && m.combinedCommit() == nil { // gone, after a push say
-		m.combined, m.focus, m.fullscreen = noCombined, commitsPane, false
 	}
 	m.refreshUncommitted()
 	head := m.repo.Head()
@@ -200,34 +226,43 @@ func commitKey(c *git.Commit) string {
 	return c.Hash + " " + strings.Join(c.Parents, " ")
 }
 
-// toggleCombined shows the commits v picks out as one diff in History,
-// working them out afresh, or goes back to one commit at a time if they're
-// already shown.
-func (m *Model) toggleCombined(v combinedView) {
-	if m.tab == historyTab && m.combined == v {
-		m.leaveCombined()
-		return
-	}
+// showCombined shows the commits v picks out as one diff, working them out
+// afresh, or why there's nothing to show.
+func (m *Model) showCombined(v combinedView) {
+	switching := m.tab != historyTab || m.combined != v
+	m.combined = v
 	if m.tab == historyTab {
 		m.refreshHistory()
 	} else {
-		m.refreshBranchBase()
-	}
-	why := m.noBranchBase
-	if v == unpushedCombined {
-		m.refreshOutgoing()
-		why = m.noOutgoing
-	}
-	if why != "" {
-		m.setErrText(why)
-		return
-	}
-	if m.tab != historyTab {
 		m.showHistory()
 	}
-	m.combined, m.focus, m.fullscreen = v, filesPane, false
-	m.refreshUncommitted()
-	m.loadCommit()
+	if switching {
+		m.focus, m.fullscreen = filesPane, false
+		m.loadCommit()
+	}
+}
+
+// combinedUnavailable is why there's no combined diff to show, if there isn't.
+func (m *Model) combinedUnavailable() string {
+	switch {
+	case m.combined == branchCombined && m.branchBase == nil:
+		return m.noBranchBase
+	case m.combined == unpushedCombined && m.outgoing == nil:
+		return m.noOutgoing
+	}
+	return ""
+}
+
+// tabAvailable reports whether t has anything to show, so the header can dim
+// it when it hasn't.
+func (m *Model) tabAvailable(t headerTab) bool {
+	switch t {
+	case unpushedHeader:
+		return len(m.unpushed) > 0
+	case branchHeader:
+		return m.branchBase != nil
+	}
+	return true
 }
 
 func (m *Model) refreshUncommitted() {
@@ -249,16 +284,11 @@ func (m *Model) refreshUncommitted() {
 // leaves them out again. The unpushed diff never has them: a push doesn't.
 func (m *Model) toggleUncommitted() {
 	if m.combined != branchCombined {
-		m.setErrText("w shows uncommitted changes in the branch diff: press b for it.")
+		m.setErrText("w shows uncommitted changes in the branch diff: press 3 for it.")
 		return
 	}
 	m.withUncommitted = !m.withUncommitted
 	m.refreshUncommitted()
-	m.loadCommit()
-}
-
-func (m *Model) leaveCombined() {
-	m.combined, m.focus, m.fullscreen = noCombined, commitsPane, false
 	m.loadCommit()
 }
 
@@ -291,7 +321,7 @@ func (m *Model) selectCommitFile(i int) {
 
 func (m *Model) copyCommitHash() {
 	if m.combining() {
-		m.setErrText("This diff combines several commits: press esc to pick one and copy its SHA.")
+		m.setErrText("This diff combines several commits: press 4 for History to copy a commit's SHA.")
 		return
 	}
 	c := m.currentCommit()
@@ -331,6 +361,9 @@ func (m *Model) loadCommitDiff() {
 	}
 	c, f := m.shownCommit(), m.currentCommitFile()
 	switch {
+	case c == nil && m.combining(): // the details above say why
+		info("")
+		return
 	case c == nil:
 		info("No commits yet.")
 		return
@@ -604,8 +637,10 @@ func (m *Model) combinedDetail(w int) []string {
 			meta = dimStyle.Render(" Compared with ") + name(o.Upstream) +
 				dimStyle.Render(", leaving out changes from ") + name(o.Base)
 		}
+	case m.combined == branchCombined:
+		return m.unavailableDetail(w, "No branch diff to view")
 	default:
-		return nil
+		return m.unavailableDetail(w, "No unpushed changes to view")
 	}
 	title := base.Bold(true).Render(fmt.Sprintf(" %d %s%s on ", n, what, plural(n))) +
 		base.Bold(true).Foreground(expFg).Render(m.branch) + base.Bold(true).Render(" combined")
@@ -616,6 +651,12 @@ func (m *Model) combinedDetail(w int) []string {
 		title += dimStyle.Render(" · ") + base.Foreground(yellow).Render("uncommitted changes not included")
 	}
 	return []string{fit(title, w, base), m.withStat(meta, w), sepStyle.Render(strings.Repeat("─", max(w, 0)))}
+}
+
+func (m *Model) unavailableDetail(w int, title string) []string {
+	return []string{fit(base.Bold(true).Render(" "+title), w, base),
+		fit(dimStyle.Render(" "+m.combinedUnavailable()), w, base),
+		sepStyle.Render(strings.Repeat("─", max(w, 0)))}
 }
 
 // withStat right-aligns the shown commit's added and removed line counts

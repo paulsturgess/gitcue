@@ -48,7 +48,7 @@ so `git cue` works too.
 
 | Where | Key | Action |
 |---|---|---|
-| Anywhere | `1` / `2` | Show the Changes / History tab (or click the tab). Not in a branch or unpushed diff: `esc` leaves it first |
+| Anywhere | `1`–`4` | Show the Changes, Unpushed, Branch or History tab (or click the tab) |
 | | `space` / `s` | Toggle the selected file (file list) or the line under the cursor (diff) |
 | | `a` | Stage every file, or unstage them all if they're all already fully staged |
 | | `tab` | Switch between the file list and the diff |
@@ -89,22 +89,21 @@ are dimmed. Git doesn't record which branch a branch was made from, so
 gitcue picks the other branch, local or remote, that it's fewest commits
 ahead of, leaving out branches made from it.
 
-`b` (anywhere) shows the branch diff: all the branch's commits combined,
-compared with where it forked from that branch. A Branch diff tab replaces
-the Changes and History tabs, its files replace the commit list, and the
-details above the diff say which branch it's compared with. It shows only
-what's committed, and says so when you have uncommitted changes: `w` adds
+The Branch tab (`3`) shows the branch diff: all the branch's commits combined,
+compared with where it forked from that branch, with its files on the left and
+the details above the diff saying which branch it's compared with. It shows
+only what's committed, and says so when you have uncommitted changes: `w` adds
 them, staged or not, untracked files included, and `w` again takes them out.
-Your staging is left as it is. `b` or `esc`
-in the file list, or clicking the tab, goes back to the commits; `1` and `2`
-do nothing until you do. It isn't available on the default branch.
+Your staging is left as it is. On the default branch the tab is dimmed and
+says why there's nothing to show.
 
-`u` (anywhere, `main` included) shows the unpushed diff in the same way: what
-a push would add to the upstream. Changes from the branch it was made from are
+The Unpushed tab (`2`) shows the unpushed diff in the same way, on any branch,
+`main` included: what a push would add to the upstream. It's dimmed when
+there's nothing to push. Pressing a tab's key again works its diff out afresh. Changes from the branch it was made from are
 left out, so after rebasing onto a newer `main` it shows only your new work.
 That needs the rebase to have applied cleanly: if you resolved conflicts with
 `main`, the two can't be told apart and you're told so. A branch that's never
-been pushed is all unpushed. `b` and `u` switch between the two diffs.
+been pushed is all unpushed.
 
 In the file list, `space` on a partly staged file stages the rest of it, and on
 a fully staged file unstages it. Deleted, renamed and binary files can only be
