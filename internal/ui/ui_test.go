@@ -390,7 +390,7 @@ func TestLongErrorWraps(t *testing.T) {
 		}
 	}
 	key(m, "j") // any key dismisses it
-	if m.msg != "" || m.bodyHeight() != 28 {
+	if m.msg != "" || m.bodyHeight() != 27 {
 		t.Fatal("a key press should clear the message and restore the layout")
 	}
 }
@@ -600,7 +600,7 @@ func TestMarkdownPreview(t *testing.T) {
 	open := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")}
 
 	m.msg = ""
-	if !strings.Contains(ansi.Strip(m.viewStatus()), "o open") {
+	if !strings.Contains(ansi.Strip(m.viewKeys()), "o open") {
 		t.Fatal("the file list should hint at the preview for any text file")
 	}
 	m.Update(open) // a.txt
@@ -609,7 +609,7 @@ func TestMarkdownPreview(t *testing.T) {
 		t.Fatalf("o on a non-Markdown file should preview its source:\n%s", view)
 	}
 	key(m, "m")
-	if m.previewRaw || strings.Contains(ansi.Strip(m.viewStatus()), "m source") {
+	if m.previewRaw || strings.Contains(ansi.Strip(m.viewKeys()), "m source") {
 		t.Fatal("m only applies to Markdown files")
 	}
 	m.Update(space)
@@ -619,7 +619,7 @@ func TestMarkdownPreview(t *testing.T) {
 		t.Fatalf("expected doc.md selected, got %s", m.current().Path)
 	}
 	m.msg = ""
-	if !strings.Contains(ansi.Strip(m.viewStatus()), "o open") {
+	if !strings.Contains(ansi.Strip(m.viewKeys()), "o open") {
 		t.Fatal("the file list should hint at the preview for a Markdown file")
 	}
 	m.Update(open)
@@ -903,5 +903,19 @@ func TestPreviewCodeBlocks(t *testing.T) {
 	}
 	if inBlock < 5+1+4 { // Go panel (padding, 3 lines, padding), list panel, nested
 		t.Fatalf("expected the code blocks drawn on the code background, got %d rows", inBlock)
+	}
+}
+
+func TestMessageKeepsKeyHints(t *testing.T) {
+	m, _ := setup(t)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m.setMsg("Copied 3 characters.")
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	status, keys := lines[len(lines)-2], lines[len(lines)-1]
+	if !strings.Contains(status, "Copied 3 characters.") {
+		t.Errorf("the message should be on the status line: %q", status)
+	}
+	if !strings.Contains(keys, "space toggle file") || !strings.HasSuffix(strings.TrimRight(keys, " "), "q quit") {
+		t.Errorf("the key hints should stay, with quit on the right: %q", keys)
 	}
 }

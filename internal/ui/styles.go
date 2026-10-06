@@ -51,8 +51,10 @@ var (
 	appNameSt   = topBar.Foreground(accent).Bold(true)
 	branchSt    = lipgloss.NewStyle().Background(branchBg).Foreground(expFg).Padding(0, 1)
 	markerStyle = base.Foreground(accent)
-	errStyle    = bar.Foreground(errFg)
-	okStyle     = bar.Foreground(green)
+	statusBar   = topBar
+	errStyle    = statusBar.Foreground(errFg)
+	okStyle     = statusBar.Foreground(green)
+	globalKeySt = bar.Foreground(accent).Bold(true)
 	selectSt    = lipgloss.NewStyle().Background(textSelBg).Foreground(white)
 
 	statusColors = map[byte]lipgloss.Color{

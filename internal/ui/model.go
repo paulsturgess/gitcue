@@ -457,7 +457,7 @@ func (m *Model) expandAtCursor(all bool) {
 
 // Diff pane dimensions.
 func (m *Model) bodyHeight() int {
-	return max(1, m.height-1-max(len(m.msgLines()), 1)) // minus header and status
+	return max(1, m.height-2-max(len(m.msgLines()), 1)) // minus header, status and keys
 }
 func (m *Model) diffHeight() int {
 	_, _, h := m.diffRect()

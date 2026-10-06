@@ -309,8 +309,8 @@ func TestBranchDiffTab(t *testing.T) {
 		t.Fatal("1 and 2 should do nothing in the branch diff: esc leaves it")
 	}
 
-	if !strings.Contains(ansi.Strip(m.viewStatus()), "w include uncommitted") {
-		t.Errorf("w should be offered while there are uncommitted changes: %q", ansi.Strip(m.viewStatus()))
+	if !strings.Contains(ansi.Strip(m.viewKeys()), "w include uncommitted") {
+		t.Errorf("w should be offered while there are uncommitted changes: %q", ansi.Strip(m.viewKeys()))
 	}
 	key(m, "w")
 	if len(m.commitFiles) != 0 || !strings.Contains(ansi.Strip(m.View()), "including uncommitted changes") {
@@ -340,7 +340,7 @@ func TestBranchDiffHint(t *testing.T) {
 	m, dir := setup(t)
 	commitAll(m, "Second", "")
 	key(m, "1")
-	if strings.Contains(ansi.Strip(m.viewStatus()), "branch diff") {
+	if strings.Contains(ansi.Strip(m.viewKeys()), "branch diff") {
 		t.Fatal("main has no branch diff to offer")
 	}
 	gitIn(t, dir, "switch", "-qc", "feature")
@@ -349,14 +349,14 @@ func TestBranchDiffHint(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 200, Height: 60}) // so no hints are cut off
 	for _, focus := range []pane{filesPane, diffPane} {
 		m.focus = focus
-		if !strings.Contains(ansi.Strip(m.viewStatus()), "b branch diff") {
-			t.Fatalf("Changes should offer the branch diff with focus on %v:\n%s", focus, ansi.Strip(m.viewStatus()))
+		if !strings.Contains(ansi.Strip(m.viewKeys()), "b branch diff") {
+			t.Fatalf("Changes should offer the branch diff with focus on %v:\n%s", focus, ansi.Strip(m.viewKeys()))
 		}
 	}
 	key(m, "2")
 	for _, focus := range []pane{commitsPane, filesPane, diffPane} {
 		m.focus = focus
-		if !strings.Contains(ansi.Strip(m.viewStatus()), "b branch diff") {
+		if !strings.Contains(ansi.Strip(m.viewKeys()), "b branch diff") {
 			t.Fatalf("History should offer the branch diff with focus on %v", focus)
 		}
 	}

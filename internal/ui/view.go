@@ -25,7 +25,7 @@ func (m *Model) View() string {
 	} else {
 		lines = append(lines, m.viewChanges()...)
 	}
-	lines = append(lines, m.viewStatus())
+	lines = append(lines, m.viewStatus(), m.viewKeys())
 	return strings.Join(lines, "\n")
 }
 
@@ -143,102 +143,117 @@ func (m *Model) viewHeader() string {
 	return left + topBar.Render(strings.Repeat(" ", gap)) + right
 }
 
+// viewStatus is the status line, for messages and questions, above the key
+// hints. It's always shown, so a message never moves or hides anything.
 func (m *Model) viewStatus() string {
 	if m.confirmQuit {
-		warn := bar.Foreground(yellow).Bold(true)
-		s := warn.Render(" You have an unfinished commit message. Quit anyway?  ") +
-			bar.Bold(true).Render("y") + bar.Foreground(muted).Render(" quit · ") +
-			bar.Bold(true).Render("c") + bar.Foreground(muted).Render(" back to message · ") +
-			bar.Bold(true).Render("n") + bar.Foreground(muted).Render(" stay")
-		return fit(s, m.width, bar)
+		return fit(statusBar.Foreground(yellow).Bold(true).Render(" You have an unfinished commit message. Quit anyway?"), m.width, statusBar)
 	}
-	if lines := m.msgLines(); len(lines) > 0 {
-		style := okStyle
-		if m.msgErr {
-			style = errStyle
-		}
-		for i, l := range lines {
-			lines[i] = fit(style.Render(" "+l), m.width, bar)
-		}
-		return strings.Join(lines, "\n")
+	lines := m.msgLines()
+	if len(lines) == 0 {
+		return fit("", m.width, statusBar)
 	}
-	var keys [][2]string
+	style := okStyle
+	if m.msgErr {
+		style = errStyle
+	}
+	for i, l := range lines {
+		lines[i] = fit(style.Render(" "+l), m.width, statusBar)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// viewKeys is the key hints: those for the current view on the left, and
+// those that leave it or act beyond it on the right, in their own colour.
+func (m *Model) viewKeys() string {
+	local, global := m.keyHints()
+	render := func(keys [][2]string, keySt lipgloss.Style) string {
+		var b strings.Builder
+		for i, k := range keys {
+			if i > 0 {
+				b.WriteString(bar.Foreground(faint).Render(" · "))
+			}
+			b.WriteString(keySt.Render(k[0]) + bar.Foreground(muted).Render(" "+k[1]))
+		}
+		return b.String()
+	}
+	left := bar.Render(" ") + render(local, bar.Bold(true))
+	right := render(global, globalKeySt) + bar.Render(" ")
+	gap := max(m.width-ansi.StringWidth(left)-ansi.StringWidth(right), 3)
+	return fit(left+bar.Render(strings.Repeat(" ", gap))+right, m.width, bar)
+}
+
+// keyHints are the hints for the keys that act on the current view, and
+// for those that go elsewhere: another view, a commit, or out of gitcue.
+func (m *Model) keyHints() (local, global [][2]string) {
 	switch {
+	case m.confirmQuit:
+		return [][2]string{{"y", "quit"}, {"c", "back to message"}, {"n", "stay"}}, nil
 	case m.committing:
-		keys = [][2]string{{"tab", "next field"}, {"enter", "commit (on the button)"}, {"esc", "cancel"}}
+		return [][2]string{{"tab", "next field"}, {"enter", "commit (on the button)"}, {"esc", "cancel"}}, nil
 	case m.previewing:
-		keys = [][2]string{{"↑↓", "scroll"}}
+		local = [][2]string{{"↑↓", "scroll"}}
 		if isMarkdown(m.diffPath) {
 			mode := [2]string{"m", "source"}
 			if m.previewRaw {
 				mode = [2]string{"m", "preview"}
 			}
-			keys = append(keys, mode)
+			local = append(local, mode)
 		}
-		keys = append(keys, [][2]string{{"drag", "copy"}, {"o/esc", "close preview"}, {"[ ]", "prev/next file"}}...)
+		local = append(local, [][2]string{{"drag", "copy"}, {"o/esc", "close preview"}, {"[ ]", "prev/next file"}}...)
+		return local, nil
 	case m.tab == historyTab && m.focus == diffPane:
-		screen := [2]string{"f", "full screen"}
-		if m.fullscreen {
-			screen = [2]string{"f/esc", "exit full screen"}
-		}
-		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, screen, {"[ ]", "prev/next file"}}
+		local = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"e/E", "expand"}, m.fullscreenKey(), {"[ ]", "prev/next file"}}
 		if m.combining() {
-			keys = append(keys, m.exitCombinedKey(false))
-			keys = append(keys, m.uncommittedKeys()...)
+			local = append(local, m.uncommittedKeys()...)
+			global = append(global, m.exitCombinedKey(false))
 		} else {
-			keys = append(keys, [2]string{"y", "copy sha"})
-		}
-		keys = append(keys, m.combinedKeys()...)
-		if !m.combining() {
-			keys = append(keys, [2]string{"1", "changes"})
+			local = append(local, [2]string{"y", "copy sha"})
 		}
 		if !m.fullscreen {
-			keys = append(keys, [][2]string{{"esc", "files"}, {"q", "quit"}}...)
+			local = append(local, [2]string{"esc", "files"})
+		}
+		if !m.combining() {
+			local = append(local, [2]string{"1", "changes"})
+		}
+		global = append(global, m.combinedKeys()...)
+		if !m.fullscreen {
+			global = append(global, [2]string{"q", "quit"})
 		}
 	case m.tab == historyTab && m.combining():
-		keys = [][2]string{{"↑↓", "select file"}, {"f", "full screen"}, m.exitCombinedKey(true)}
-		keys = append(keys, m.uncommittedKeys()...)
-		keys = append(keys, m.combinedKeys()...)
-		keys = append(keys, [][2]string{{"r", "refresh"}, {"q", "quit"}}...)
+		local = append([][2]string{{"↑↓", "select file"}, {"f", "full screen"}}, m.uncommittedKeys()...)
+		global = append([][2]string{m.exitCombinedKey(true)}, m.combinedKeys()...)
+		global = append(global, [][2]string{{"r", "refresh"}, {"q", "quit"}}...)
 	case m.tab == historyTab && m.focus == filesPane:
-		keys = [][2]string{{"↑↓", "select file"}, {"esc", "commit list"},
-			{"f", "full screen"}, {"y", "copy sha"}}
-		keys = append(keys, m.combinedKeys()...)
-		keys = append(keys, [][2]string{{"1", "changes"}, {"q", "quit"}}...)
+		local = [][2]string{{"↑↓", "select file"}, {"esc", "commit list"}, {"f", "full screen"}, {"y", "copy sha"}, {"1", "changes"}}
+		global = append(m.combinedKeys(), [2]string{"q", "quit"})
 	case m.tab == historyTab:
-		keys = [][2]string{{"↑↓", "select commit"}, {"tab", "next pane"},
-			{"f", "full screen"}, {"y", "copy sha"}}
-		keys = append(keys, m.combinedKeys()...)
-		keys = append(keys, [][2]string{{"1", "changes"}, {"r", "refresh"}, {"q", "quit"}}...)
+		local = [][2]string{{"↑↓", "select commit"}, {"tab", "next pane"}, {"f", "full screen"}, {"y", "copy sha"}, {"1", "changes"}}
+		global = append(m.combinedKeys(), [][2]string{{"r", "refresh"}, {"q", "quit"}}...)
 	case m.focus == diffPane:
-		screen := [2]string{"f", "full screen"}
-		if m.fullscreen {
-			screen = [2]string{"f/esc", "exit full screen"}
-		}
-		keys = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", "toggle line"},
-			{"e/E", "expand"}, screen, {"[ ]", "prev/next file"}, {"c", "commit"}}
-		keys = append(keys, m.combinedKeys()...)
+		local = [][2]string{{"↑↓", "move"}, {"n/p", "next/prev change"}, {"space", "toggle line"},
+			{"e/E", "expand"}, m.fullscreenKey(), {"[ ]", "prev/next file"}}
+		global = append([][2]string{{"c", "commit"}}, m.combinedKeys()...)
 		if !m.fullscreen {
-			keys = append(keys, [2]string{"q", "quit"})
+			global = append(global, [2]string{"q", "quit"})
 		}
 	default:
-		keys = [][2]string{{"↑↓", "select"}, {"space", "toggle file"}, {"a", "toggle all"}}
+		local = [][2]string{{"↑↓", "select"}, {"space", "toggle file"}, {"a", "toggle all"}}
 		if m.canPreview() {
-			keys = append(keys, [2]string{"o", "open"})
+			local = append(local, [2]string{"o", "open"})
 		}
-		keys = append(keys, [][2]string{{"f", "full screen"}, {"c", "commit"}}...)
-		keys = append(keys, m.combinedKeys()...)
-		keys = append(keys, [][2]string{{"2", "history"}, {"r", "refresh"}, {"q", "quit"}}...)
+		local = append(local, [][2]string{{"f", "full screen"}, {"2", "history"}}...)
+		global = append([][2]string{{"c", "commit"}}, m.combinedKeys()...)
+		global = append(global, [][2]string{{"r", "refresh"}, {"q", "quit"}}...)
 	}
-	var b strings.Builder
-	b.WriteString(bar.Render(" "))
-	for i, k := range keys {
-		if i > 0 {
-			b.WriteString(bar.Foreground(faint).Render(" · "))
-		}
-		b.WriteString(bar.Bold(true).Render(k[0]) + bar.Foreground(muted).Render(" "+k[1]))
+	return local, global
+}
+
+func (m *Model) fullscreenKey() [2]string {
+	if m.fullscreen {
+		return [2]string{"f/esc", "exit full screen"}
 	}
-	return fit(b.String(), m.width, bar)
+	return [2]string{"f", "full screen"}
 }
 
 // combinedKeys are the hints for the combined diffs there are to show,
