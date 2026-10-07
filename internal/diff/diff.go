@@ -374,3 +374,35 @@ func (f *File) Gaps(totalNew int) []Gap {
 	gaps = append(gaps, Gap{Start: start, End: totalNew, Offset: offset})
 	return gaps
 }
+
+// Sides rebuilds the full text of each side of the diff, indexed by line
+// number - 1, from the new side's text. Without newLines (a deleted file, or
+// one that can't be read) only the lines the diff shows are known, and the
+// rest are left empty.
+func (f *File) Sides(newLines []string) (old, new []string) {
+	set := func(side *[]string, n int, text string) {
+		for len(*side) < n {
+			*side = append(*side, "")
+		}
+		(*side)[n-1] = text
+	}
+	for _, h := range f.Hunks {
+		for _, l := range h.Lines {
+			if l.Old > 0 {
+				set(&old, l.Old, l.Text)
+			}
+			if l.New > 0 {
+				set(&new, l.New, l.Text)
+			}
+		}
+	}
+	if newLines == nil {
+		return old, new
+	}
+	for _, g := range f.Gaps(len(newLines)) {
+		for n := g.Start; n <= g.End; n++ {
+			set(&old, n+g.Offset, newLines[n-1])
+		}
+	}
+	return old, newLines
+}

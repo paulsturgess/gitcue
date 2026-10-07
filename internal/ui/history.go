@@ -385,6 +385,7 @@ func (m *Model) loadCommitDiff() {
 			m.newLines = splitLines(text)
 		}
 	}
+	m.highlightDiff()
 	m.buildRows()
 	if starts := m.hunkStarts(); len(starts) > 0 {
 		m.cursor = starts[0]

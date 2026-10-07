@@ -77,3 +77,23 @@ func TestGapsNewFile(t *testing.T) {
 		t.Fatalf("new file should have no gaps: %+v", g)
 	}
 }
+
+func TestSides(t *testing.T) {
+	f := Parse(sample)
+	newLines := strings.Split("a b C C2 d e f g h i j k l m n o p q r s t v", " ")
+	old, new := f.Sides(newLines)
+	if got, want := strings.Join(old, " "), "a b c d e f g h i j k l m n o p q r s t u v"; got != want {
+		t.Errorf("old = %q, want %q", got, want)
+	}
+	if strings.Join(new, " ") != strings.Join(newLines, " ") {
+		t.Errorf("new = %q", new)
+	}
+
+	old, new = f.Sides(nil)
+	if len(old) != 22 || old[0] != "" || old[2] != "c" || old[20] != "u" {
+		t.Errorf("old without new side = %q", old)
+	}
+	if len(new) != 22 || new[2] != "C" || new[21] != "v" {
+		t.Errorf("new without new side = %q", new)
+	}
+}

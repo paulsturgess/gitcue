@@ -333,9 +333,9 @@ func (m *Model) viewDiff(w, h int) []string {
 		curHunk = m.rows[m.cursor].hunk
 	}
 	for i := m.offset; i < end; i++ {
-		highlight := (i == m.cursor && m.focus == diffPane) || m.inDrag(i)
+		highlight := i == m.cursor && m.focus == diffPane
 		text, _ := m.selText(i)
-		lines = append(lines, m.renderRow(m.rows[i], w, numW, highlight, m.selSpan(i, text), curHunk))
+		lines = append(lines, m.renderRow(m.shownRow(i), w, numW, highlight, m.selSpan(i, text), curHunk))
 	}
 	return fill(lines, w, h)
 }
@@ -458,43 +458,63 @@ func (m *Model) renderRow(r row, w, numW int, isCursor bool, sel span, curHunk i
 	numSt := base.Foreground(faint)
 	codeSt := base
 	signSt := base
+	staged := r.staged && m.tab == changesTab // other tabs have no index to stage into
 	switch l.Kind {
 	case diff.Added:
 		sign = "+"
 		numSt = lipgloss.NewStyle().Background(addNumBg).Foreground(white)
 		codeSt = base.Background(addBg)
-		signSt = codeSt.Foreground(green)
-		if !r.staged {
-			numSt = lipgloss.NewStyle().Background(offNumBg).Foreground(muted)
-			codeSt = base.Background(addOffBg).Foreground(offFg)
-			signSt = codeSt.Foreground(green)
+		if staged {
+			codeSt = base.Background(addStagedBg)
 		}
+		signSt = codeSt.Foreground(green)
 	case diff.Removed:
 		sign = "-"
 		numSt = lipgloss.NewStyle().Background(delNumBg).Foreground(white)
 		codeSt = base.Background(delBg)
-		signSt = codeSt.Foreground(red)
-		if !r.staged {
-			numSt = lipgloss.NewStyle().Background(offNumBg).Foreground(muted)
-			codeSt = base.Background(delOffBg).Foreground(offFg)
-			signSt = codeSt.Foreground(red)
+		if staged {
+			codeSt = base.Background(delStagedBg)
 		}
+		signSt = codeSt.Foreground(red)
 	case diff.NoNewline:
 		return numSt.Render(" "+gutter) + fit(dimStyle.Render("  ⏎ "+l.Text), w-gutterW-1, base)
 	}
-	if isCursor {
-		numSt = numSt.Background(cursorBg).Foreground(white).Bold(true)
+	if isChange(r) && !staged && m.tab == changesTab {
+		numSt = lipgloss.NewStyle().Background(offNumBg).Foreground(muted)
 	}
+	// The cursor leaves the gutter's colour alone: it says whether the line is staged.
 	marker := numSt.Render(" ")
-	if r.hunk >= 0 && r.hunk == curHunk {
+	switch {
+	case isCursor:
+		numSt = numSt.Foreground(white).Bold(true)
+		marker = numSt.Render("▌")
+	case r.hunk >= 0 && r.hunk == curHunk:
 		marker = numSt.Foreground(accent).Render("▌")
-		if isCursor {
-			marker = numSt.Foreground(white).Render("▌")
-		}
 	}
-	code := signSt.Render(" "+sign+" ") + codeSt.Render(cleanText(l.Text))
+	code := signSt.Render(" "+sign+" ") + m.renderCode(r, codeSt)
 	code = highlightCells(code, span{sel.from + 3, sel.to + 3})
 	return marker + numSt.Render(gutter) + fit(code, w-gutterW-1, codeSt)
+}
+
+// renderCode draws a diff line's text on st, syntax highlighted.
+func (m *Model) renderCode(r row, st lipgloss.Style) string {
+	text := cleanText(r.line.Text)
+	hl, n := m.newHl, r.line.New
+	if r.line.Kind == diff.Removed {
+		hl, n = m.oldHl, r.line.Old
+	}
+	if n < 1 || n > len(hl) {
+		return st.Render(text)
+	}
+	var b, plain strings.Builder
+	for _, seg := range hl[n-1] {
+		b.WriteString(seg.st.Inherit(st).Render(seg.text))
+		plain.WriteString(seg.text)
+	}
+	if plain.String() != text { // the file on disk doesn't match the diff
+		return st.Render(text)
+	}
+	return b.String()
 }
 
 // cleanText makes a source line safe to draw: tabs become spaces, and

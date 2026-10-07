@@ -371,6 +371,21 @@ func TestDragTogglesRange(t *testing.T) {
 	}
 }
 
+// Pressing a line number shows the line toggled straight away, though it's
+// only staged on release.
+func TestPressShowsToggleBeforeRelease(t *testing.T) {
+	m, dir := setup(t)
+	m.offset = 0
+	i := rowOf(t, m, diff.Added, "CHANGED")
+	m.Update(tea.MouseMsg{X: m.leftWidth() + 3, Y: headerLines + 1 + i - m.offset, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if !m.shownRow(i).staged || m.rows[i].staged {
+		t.Fatal("the pressed line should show as staged before it is")
+	}
+	if s := cached(t, dir); s != "" {
+		t.Fatalf("nothing should be staged until release:\n%s", s)
+	}
+}
+
 // A mixed range follows the line the drag started on.
 func TestDragMixedRangeFollowsFirstLine(t *testing.T) {
 	m, dir := setup(t)
@@ -950,5 +965,25 @@ func TestStageHintsFollowState(t *testing.T) {
 	key(m, "s")
 	if !strings.Contains(hints(), "space stage line") {
 		t.Fatalf("the line under the cursor was just unstaged: %q", hints())
+	}
+}
+
+// Each side of a diff is highlighted as a whole, so a line inside a block
+// comment that opens above it is still coloured as a comment.
+func TestDiffHighlighting(t *testing.T) {
+	m, dir := setup(t)
+	os.WriteFile(filepath.Join(dir, "b.go"), []byte("package b\n\n/*\nfunc x() {}\n*/\nfunc y() {}\n"), 0o644)
+	m.refresh()
+	key(m, "]")
+	colour := func(text string) lipgloss.TerminalColor {
+		r := m.rows[rowOf(t, m, diff.Added, text)]
+		return m.newHl[r.line.New-1][0].st.GetForeground()
+	}
+	if colour("func x() {}") == colour("func y() {}") {
+		t.Error("func in a comment should be coloured differently from a func keyword")
+	}
+	r := m.rows[rowOf(t, m, diff.Added, "func y() {}")]
+	if got := ansi.Strip(m.renderCode(r, base)); got != "func y() {}" {
+		t.Errorf("rendered code = %q", got)
 	}
 }

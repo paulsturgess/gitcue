@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/paulsturgess/gitcue/internal/diff"
 	"github.com/paulsturgess/gitcue/internal/git"
@@ -96,10 +97,12 @@ type reveal struct{ top, bottom int }
 type diffState struct {
 	diffPath string
 	diffRaw  string
-	fd       *diff.File // what's displayed: in Changes, last commit -> working tree
-	sfd      *diff.File // last commit -> index: what's staged (Changes only)
-	ufd      *diff.File // index -> working tree: what isn't (Changes only)
-	newLines []string   // full new-side file, nil when unavailable
+	fd       *diff.File  // what's displayed: in Changes, last commit -> working tree
+	sfd      *diff.File  // last commit -> index: what's staged (Changes only)
+	ufd      *diff.File  // index -> working tree: what isn't (Changes only)
+	newLines []string    // full new-side file, nil when unavailable
+	oldHl    [][]segment // each side syntax highlighted, indexed by line number - 1
+	newHl    [][]segment
 	reveals  map[int]reveal
 	rows     []row
 	cursor   int
@@ -325,6 +328,9 @@ func (m *Model) loadDiff() {
 			m.newLines = splitLines(text)
 		}
 	}
+	if changedFile || changedDiff {
+		m.highlightDiff()
+	}
 	m.buildRows()
 
 	if changedFile {
@@ -337,6 +343,24 @@ func (m *Model) loadDiff() {
 		m.cursor = m.nearestChangeRow(m.cursor)
 	}
 	m.clampCursor()
+}
+
+// maxHighlightLines is the longest file highlightDiff highlights in full.
+// Past it, only the lines the diff shows are highlighted.
+const maxHighlightLines = 3000
+
+// highlightDiff highlights each side of the diff as a whole file, so a line
+// inside something that starts earlier, like a block comment, is coloured
+// as part of it.
+func (m *Model) highlightDiff() {
+	lexer := lexerFor(m.diffPath)
+	whole := m.newLines
+	if len(whole) > maxHighlightLines { // too slow to redo on every refresh
+		whole = nil
+	}
+	old, new := m.fd.Sides(whole)
+	m.oldHl = highlight(old, lexer, lipgloss.NewStyle())
+	m.newHl = highlight(new, lexer, lipgloss.NewStyle())
 }
 
 func splitLines(s string) []string {
@@ -665,6 +689,16 @@ func (m *Model) canStagePartially() bool {
 func (m *Model) inDrag(i int) bool {
 	lo, hi := min(m.dragFrom, m.dragTo), max(m.dragFrom, m.dragTo)
 	return m.dragging && i >= lo && i <= hi && isChange(m.rows[i])
+}
+
+// shownRow is row i as drawn. Lines being dragged over already show as they
+// will once the drag is released, since toggling them waits for the release.
+func (m *Model) shownRow(i int) row {
+	r := m.rows[i]
+	if m.inDrag(i) {
+		r.staged = !m.rows[m.dragFrom].staged
+	}
+	return r
 }
 
 // toggleRange toggles the +/- lines between rows from and to. The line the

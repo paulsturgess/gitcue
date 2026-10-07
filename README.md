@@ -6,9 +6,10 @@ changes, stage whole files or individual changes, and commit.
 - One list of changed files, each marked fully staged (`✓`), partly staged
   (`~`) or not staged (`·`)
 - One diff per file showing everything since the last commit. Staged changes
-  are shown in full colour, unstaged ones dimmed, and nothing disappears when
-  you toggle it, so you can always change your mind
-- Diffs with old/new **line numbers**
+  have green and red line numbers and a brighter background, unstaged ones
+  grey line numbers, and nothing disappears when you toggle it, so you can
+  always change your mind
+- **Syntax-highlighted** diffs with old/new **line numbers**
 - Unchanged code between changes is collapsed. **Expand** it (20 lines at a
   time, or all) to see the surrounding context
 - Toggle **whole files**, **individual changes** or **single lines**, in
