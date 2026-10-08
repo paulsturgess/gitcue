@@ -821,6 +821,7 @@ func (m *Model) startCommit() tea.Cmd {
 	}
 	m.committing = true
 	m.commitErr = ""
+	m.clearSelection()
 	return m.focusCommitField(summaryField)
 }
 
@@ -847,6 +848,7 @@ func (m *Model) doCommit() {
 		return
 	}
 	m.committing = false
+	m.clearSelection()
 	m.title.Reset()
 	m.body.Reset()
 	m.setMsg("Committed " + hash + " " + title)

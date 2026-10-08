@@ -577,6 +577,10 @@ func (m *Model) viewCommit(w, h int) []string {
 	add(dimStyle.Render("Description"))
 	add(bodyBox.Render(paint(m.body.View(), iw-2)))
 	lines = append(lines, fit("", w, base))
+	for n := commitTitleTop + 1; n <= commitBodyTop+m.body.Height(); n++ {
+		s := m.commitSelSpan(n)
+		lines[n] = highlightCells(lines[n], span{s.from + commitTextX, s.to + commitTextX})
+	}
 
 	// The button: three lines tall, right-aligned with the boxes above, and
 	// greyed out until there's a summary.

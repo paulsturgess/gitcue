@@ -987,3 +987,43 @@ func TestDiffHighlighting(t *testing.T) {
 		t.Errorf("rendered code = %q", got)
 	}
 }
+
+func TestCopyFromCommitFields(t *testing.T) {
+	m, _ := setup(t)
+	key(m, "s")
+	key(m, "c")
+	m.title.SetValue("Fix the thing")
+	x := m.commitFormX() + commitTextX
+	y := headerLines + commitTitleTop + 1
+	m.Update(tea.MouseMsg{X: x + 4, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m.Update(tea.MouseMsg{X: x + 6, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion})
+	m.Update(tea.MouseMsg{X: x + 6, Y: y, Action: tea.MouseActionRelease})
+	if copied != "the" {
+		t.Fatalf("dragging over the summary copied %q", copied)
+	}
+
+	// A long line wraps on screen, but copies with its real line breaks.
+	long := strings.Repeat("word ", m.commitTextWidth()/5+3) + "end"
+	m.body.SetValue(long + "\nsecond line")
+	y = headerLines + commitBodyTop + 1
+	m.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m.Update(tea.MouseMsg{X: x + 200, Y: y + 5, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion})
+	m.Update(tea.MouseMsg{X: x + 200, Y: y + 5, Action: tea.MouseActionRelease})
+	if copied != long+"\nsecond line" {
+		t.Fatalf("dragging over the description copied %q", copied)
+	}
+	if !m.body.Focused() {
+		t.Fatal("pressing in the description should still focus it")
+	}
+
+	// The placeholder isn't text to copy.
+	copied = ""
+	m.title.SetValue("")
+	y = headerLines + commitTitleTop + 1
+	m.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m.Update(tea.MouseMsg{X: x + 6, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion})
+	m.Update(tea.MouseMsg{X: x + 6, Y: y, Action: tea.MouseActionRelease})
+	if copied != "" {
+		t.Fatalf("dragging over the placeholder copied %q", copied)
+	}
+}

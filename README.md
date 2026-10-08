@@ -27,7 +27,7 @@ changes, stage whole files or individual changes, and commit.
 - Mouse support: click files, click a line number to toggle that line (or
   drag over line numbers to toggle several), click
   `N unchanged lines` to expand, scroll, and drag over code in the diff or
-  preview to **copy** it
+  preview, or over the commit message, to **copy** it
 
 Staging uses git's real index, so `git status` and other git tools always
 agree with what gitcue shows.
@@ -55,7 +55,7 @@ so `git cue` works too.
 | | `tab` | Switch between the file list and the diff |
 | | `f` | Toggle full-screen diff (hides the file list) |
 | | `[` / `]` | Previous / next file (works in full screen too) |
-| | `c` | Commit staged changes: fill in the summary (and optional description), then `tab` to the Commit button and press `enter`, or click it. `esc` cancels |
+| | `c` | Commit staged changes: fill in the summary (and optional description), then `tab` to the Commit button and press `enter`, or click it. Drag over the summary or description to copy it; paste with your terminal's usual shortcut. `esc` cancels |
 | | `o` | Open the file's working-tree version full screen: Markdown rendered, anything else as highlighted source. `↑` `↓`, `pgup` `pgdown` and `g` `G` scroll, `m` flips a Markdown file between the rendered view and the source, `[` / `]` move to other files, drag copies text, `o`, `space` or `esc` closes it |
 | | `r` | Refresh (also happens automatically when the terminal regains focus) |
 | | `esc` | Back: leave full screen, return to the file list, or cancel the commit dialog |

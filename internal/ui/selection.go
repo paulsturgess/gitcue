@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -219,11 +220,86 @@ func (m *Model) copySelection() {
 			parts = append(parts, cutCols(text, m.selSpan(n, text)))
 		}
 	}
-	text := strings.Join(parts, "\n")
+	m.copyText(strings.Join(parts, "\n"))
+}
+
+// copyText puts text on the clipboard and says how much was copied.
+func (m *Model) copyText(text string) {
 	if text == "" {
 		return
 	}
 	copyToClipboard(text)
 	n := utf8.RuneCountInString(text)
 	m.setMsg(fmt.Sprintf("Copied %d character%s.", n, plural(n)))
+}
+
+// commitTextWidth is the width of the text in the commit form's boxes.
+func (m *Model) commitTextWidth() int {
+	return max(m.commitFormWidth()-6, 10) - 2
+}
+
+// commitFieldRows is the first and last form line of the text in the box
+// that form line n is in.
+func (m *Model) commitFieldRows(n int) (top, bottom int) {
+	if n == commitTitleTop+1 {
+		return n, n
+	}
+	return commitBodyTop + 1, commitBodyTop + m.body.Height()
+}
+
+// commitSelectPos is the text position at x (relative to the form) on form
+// line n while selecting in the commit form, kept within the box the
+// selection started in.
+func (m *Model) commitSelectPos(x, n int) textPos {
+	top, bottom := m.commitFieldRows(m.selFrom.line)
+	switch {
+	case n < top:
+		return textPos{top, 0}
+	case n > bottom:
+		return textPos{bottom, m.commitTextWidth() - 1}
+	}
+	return textPos{n, min(max(x-commitTextX, 0), m.commitTextWidth()-1)}
+}
+
+// commitSelSpan is the selected cells of form line n, counted from where
+// the box's text starts.
+func (m *Model) commitSelSpan(n int) span {
+	lo, hi := m.selBounds()
+	if !m.selMoved || n < lo.line || n > hi.line {
+		return span{}
+	}
+	w := m.commitTextWidth()
+	s := span{0, w}
+	if n == lo.line {
+		s.from = min(max(lo.col, 0), w)
+	}
+	if n == hi.line {
+		s.to = min(max(hi.col+1, 0), w)
+	}
+	return s
+}
+
+// copyCommitSelection copies the text selected in a commit form box. The
+// description is shown wrapped, so the copy is looked up in the field's value
+// to keep its real line breaks rather than the wrapping.
+func (m *Model) copyCommitSelection() {
+	lo, hi := m.selBounds()
+	form := m.viewCommit(m.commitFormWidth(), m.bodyHeight())
+	var parts []string
+	for n := lo.line; n <= hi.line; n++ {
+		s := m.commitSelSpan(n)
+		row := ansi.Cut(ansi.Strip(form[n]), s.from+commitTextX, s.to+commitTextX)
+		if row = strings.TrimSpace(row); row != "" {
+			parts = append(parts, regexp.QuoteMeta(row))
+		}
+	}
+	if len(parts) == 0 {
+		return
+	}
+	value := m.title.Value()
+	if lo.line != commitTitleTop+1 {
+		value = m.body.Value()
+	}
+	// No match means the selection was over the placeholder.
+	m.copyText(regexp.MustCompile(strings.Join(parts, `\s*`)).FindString(value))
 }

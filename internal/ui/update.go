@@ -25,7 +25,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleKey(msg)
 	case tea.MouseMsg:
 		switch {
-		case m.committing && !m.inFilesPane(msg.X):
+		case m.committing && (m.selecting || !m.inFilesPane(msg.X)):
 			return m, m.handleCommitMouse(tea.MouseEvent(msg))
 		case m.committing:
 			if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
@@ -313,6 +313,7 @@ func (m *Model) handleMouse(ev tea.MouseEvent) {
 }
 
 func (m *Model) updateCommit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.clearSelection()
 	switch msg.String() {
 	case "ctrl+c":
 		return m, tea.Quit
@@ -347,6 +348,7 @@ func (m *Model) updateCommit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // file list so staging can be fixed up before committing.
 func (m *Model) leaveCommit() {
 	m.committing = false
+	m.clearSelection()
 	m.title.Blur()
 	m.body.Blur()
 	m.focus = filesPane
@@ -396,27 +398,44 @@ func (m *Model) dragRow(y int) int {
 const (
 	commitTitleTop = 4 // Summary box: top border, text, bottom border
 	commitBodyTop  = 8 // Description box starts here
+	commitTextX    = 4 // x where the boxes' text starts: indent, border, padding
 )
 
-// handleCommitMouse lets a click focus the summary or description box.
+// handleCommitMouse lets a click focus the summary or description box, and
+// a drag in either copy its text.
 func (m *Model) handleCommitMouse(ev tea.MouseEvent) tea.Cmd {
-	if ev.Button != tea.MouseButtonLeft || ev.Action != tea.MouseActionPress {
+	x0 := m.commitFormX()
+	line := ev.Y - headerLines
+	switch {
+	case m.selecting && ev.Action == tea.MouseActionMotion:
+		m.selMoved = true
+		m.selTo = m.commitSelectPos(ev.X-x0, line)
+		return nil
+	case m.selecting && ev.Action == tea.MouseActionRelease:
+		m.selecting = false
+		if m.selMoved {
+			m.copyCommitSelection()
+		}
+		return nil
+	case ev.Button != tea.MouseButtonLeft || ev.Action != tea.MouseActionPress:
 		return nil
 	}
-	x0 := 0 // x where the form's pane starts
-	if !m.fullscreen {
-		x0 = m.leftWidth() + 1
-	}
+	m.clearSelection()
 	if ev.X < x0 {
 		return nil
 	}
-	line := ev.Y - headerLines
 	switch {
 	case line >= commitTitleTop && line <= commitTitleTop+2:
 		cmd := m.focusCommitField(summaryField)
-		m.title.SetCursor(ev.X - (x0 + 4)) // indent, border, padding
+		m.title.SetCursor(ev.X - x0 - commitTextX)
+		if line == commitTitleTop+1 {
+			m.startSelection(textPos{line, ev.X - x0 - commitTextX})
+		}
 		return cmd
 	case line >= commitBodyTop && line <= commitBodyTop+m.body.Height()+1:
+		if line > commitBodyTop && line <= commitBodyTop+m.body.Height() {
+			m.startSelection(textPos{line, ev.X - x0 - commitTextX})
+		}
 		return m.focusCommitField(descriptionField)
 	case line >= m.commitButtonLine() && line <= m.commitButtonLine()+2 && m.onCommitButtonX(ev.X-x0) && m.canCommit():
 		m.focusCommitField(commitButton)
@@ -425,13 +444,22 @@ func (m *Model) handleCommitMouse(ev tea.MouseEvent) tea.Cmd {
 	return nil
 }
 
+// commitFormX is the screen x where the commit form's pane starts.
+func (m *Model) commitFormX() int {
+	if m.fullscreen {
+		return 0
+	}
+	return m.leftWidth() + 1
+}
+
+// commitFormWidth is the width of the commit form's pane.
+func (m *Model) commitFormWidth() int {
+	return m.width - m.commitFormX()
+}
+
 // onCommitButtonX reports whether x (relative to the form's pane) is over
 // the commit button.
 func (m *Model) onCommitButtonX(x int) bool {
-	w := m.width
-	if !m.fullscreen {
-		w -= m.leftWidth() + 1
-	}
-	left, width := m.commitButtonX(w)
+	left, width := m.commitButtonX(m.commitFormWidth())
 	return x >= left && x < left+width
 }
