@@ -983,8 +983,12 @@ func TestDiffHighlighting(t *testing.T) {
 		t.Error("func in a comment should be coloured differently from a func keyword")
 	}
 	r := m.rows[rowOf(t, m, diff.Added, "func y() {}")]
-	if got := ansi.Strip(m.renderCode(r, base)); got != "func y() {}" {
-		t.Errorf("rendered code = %q", got)
+	var got strings.Builder
+	for _, seg := range m.codeSegments(r, base) {
+		got.WriteString(seg.text)
+	}
+	if got.String() != "func y() {}" {
+		t.Errorf("rendered code = %q", got.String())
 	}
 }
 
@@ -1025,5 +1029,75 @@ func TestCopyFromCommitFields(t *testing.T) {
 	m.Update(tea.MouseMsg{X: x + 6, Y: y, Action: tea.MouseActionRelease})
 	if copied != "" {
 		t.Fatalf("dragging over the placeholder copied %q", copied)
+	}
+}
+
+// A line too long for the pane wraps onto more screen lines rather than
+// being cut off, and clicks and drags on those lines land in its text.
+func TestLongLinesWrap(t *testing.T) {
+	m, dir := setup(t)
+	var words []string
+	for n := range 60 {
+		words = append(words, fmt.Sprintf("w%03d", n))
+	}
+	long := "CHANGED " + strings.Join(words, " ")
+	path := filepath.Join(dir, "a.txt")
+	src, _ := os.ReadFile(path)
+	os.WriteFile(path, []byte(strings.Replace(string(src), "CHANGED", long, 1)), 0o644)
+	m.refresh()
+
+	i := rowOf(t, m, diff.Added, "CHANGED")
+	m.focus, m.cursor = diffPane, i
+	m.clampCursor()
+	w := codeWidth(m.diffWidth(), m.numberWidth())
+	starts := m.rowStarts(i, w)
+	if len(starts) < 3 {
+		t.Fatalf("a %d-cell line should wrap at %d cells, starts %v", len(long), w, starts)
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "w059") {
+		t.Fatalf("the end of the long line should be shown:\n%s", view)
+	}
+
+	y := headerLines + 1
+	for k := m.offset; k < i; k++ {
+		y += m.rowHeight(k, w)
+	}
+	x := m.diffTextX()
+	dragTo(m, x, y+1, x+4, y+1) // the long line's second screen line
+	if want := long[starts[1] : starts[1]+5]; copied != want {
+		t.Fatalf("copied %q, want %q", copied, want)
+	}
+
+	// The cursor's whole row stays on screen in a short pane.
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 12})
+	m.cursor = i + 1
+	m.clampCursor()
+	if view := ansi.Strip(m.View()); !strings.Contains(view, m.rows[i+1].line.Text) {
+		t.Fatalf("the cursor's line should be shown:\n%s", view)
+	}
+	m.scrollDiff(-1)
+	if m.offset != i || m.cursor != i {
+		t.Fatalf("scrolling up should show the long line and move the cursor onto it, offset %d cursor %d", m.offset, m.cursor)
+	}
+}
+
+func TestWrapStarts(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		w    int
+		want []int
+	}{
+		{"", 10, []int{0}},
+		{"short", 10, []int{0}},
+		{"aaaa bbbb cccc", 10, []int{0, 10}},         // breaks after a space
+		{"aaaa bbbb  cccc", 9, []int{0, 11}},         // spaces at the break hang
+		{"abcdefghijkl", 5, []int{0, 5, 10}},         // no space: cut at the edge
+		{"    abcdefghij", 8, []int{0, 8}},           // indentation isn't a break
+		{"a bcdefghijklmnop", 6, []int{0, 2, 8, 14}}, // a long word starts a row and is cut
+		{"日本語の文章", 5, []int{0, 4, 8}},                // wide characters stay whole
+	} {
+		if got := wrapStarts(c.text, c.w); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("wrapStarts(%q, %d) = %v, want %v", c.text, c.w, got, c.want)
+		}
 	}
 }

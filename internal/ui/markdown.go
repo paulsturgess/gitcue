@@ -245,28 +245,60 @@ func highlight(src []string, lexer chroma.Lexer, st lipgloss.Style) [][]segment 
 // wrapSegments breaks a line of segments into rows of at most w cells,
 // each padded to w with pad, and returns the column each row starts at.
 func wrapSegments(segs []segment, w int, pad lipgloss.Style) (rows []string, starts []int) {
+	var plain strings.Builder
+	for _, s := range segs {
+		plain.WriteString(s.text)
+	}
+	starts = wrapStarts(plain.String(), w)
+	rows = make([]string, len(starts))
 	var b strings.Builder
-	starts = []int{0}
-	used, col := 0, 0
+	row, col := 0, 0
 	for _, s := range segs {
 		var run strings.Builder
 		for _, r := range s.text {
 			rw := ansi.StringWidth(string(r))
-			if used+rw > w {
+			if rw > 0 && row+1 < len(starts) && col >= starts[row+1] {
 				b.WriteString(s.st.Render(run.String()))
-				rows = append(rows, fit(b.String(), w, pad))
-				starts = append(starts, col)
+				rows[row] = fit(b.String(), w, pad)
 				b.Reset()
 				run.Reset()
-				used = 0
+				row++
 			}
 			run.WriteRune(r)
-			used += rw
 			col += rw
 		}
 		b.WriteString(s.st.Render(run.String()))
 	}
-	return append(rows, fit(b.String(), w, pad)), starts
+	rows[row] = fit(b.String(), w, pad)
+	return rows, starts
+}
+
+// wrapStarts is the column each row of text starts at when it's wrapped at
+// w cells. Rows break after a space where a word fits on the next row, and
+// spaces at a break hang past the edge rather than starting the next row.
+func wrapStarts(text string, w int) []int {
+	starts := []int{0}
+	start, brk, col := 0, 0, 0 // brk is just after the row's last space that follows a word
+	word := false
+	for _, r := range text {
+		rw := ansi.StringWidth(string(r))
+		if r != ' ' && rw > 0 && col > start && col+rw-start > w {
+			if brk > start && col+rw-brk <= w {
+				start = brk
+			} else {
+				start, word = col, false
+			}
+			starts = append(starts, start)
+		}
+		col += rw
+		switch {
+		case r != ' ':
+			word = true
+		case word:
+			brk = col
+		}
+	}
+	return starts
 }
 
 // markdownStyle is glamour's dark style with headings restyled in the app's

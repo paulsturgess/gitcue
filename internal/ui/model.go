@@ -534,16 +534,57 @@ func (m *Model) sideWidth() int {
 	return min(max(m.width*30/100, 24), 50)
 }
 
+// diffWidth is the width of the diff pane.
+func (m *Model) diffWidth() int {
+	dx, _, _ := m.diffRect()
+	return m.width - dx
+}
+
+// rowStarts is the column each screen line of diff row i starts at, for
+// code wrapped at w cells. Other rows take one line.
+func (m *Model) rowStarts(i, w int) []int {
+	r := m.rows[i]
+	if r.kind != codeRow || r.line.Kind == diff.NoNewline {
+		return []int{0}
+	}
+	return wrapStarts(cleanText(r.line.Text), w)
+}
+
+func (m *Model) rowHeight(i, w int) int { return len(m.rowStarts(i, w)) }
+
+// lastOffset is the offset that shows the end of the diff at the bottom of
+// a pane h lines tall.
+func (m *Model) lastOffset(h, w int) int {
+	i, used := len(m.rows), 0
+	for i > 0 && used+m.rowHeight(i-1, w) <= h {
+		i--
+		used += m.rowHeight(i, w)
+	}
+	return max(min(i, len(m.rows)-1), 0)
+}
+
+// lastShownRow is the last row the pane shows in full.
+func (m *Model) lastShownRow(h, w int) int {
+	last, used := m.offset, m.rowHeight(m.offset, w)
+	for last+1 < len(m.rows) && used+m.rowHeight(last+1, w) <= h {
+		last++
+		used += m.rowHeight(last, w)
+	}
+	return last
+}
+
 func (m *Model) clampCursor() {
 	m.cursor = min(max(m.cursor, 0), max(len(m.rows)-1, 0))
-	h := m.diffHeight()
-	if m.cursor < m.offset {
-		m.offset = m.cursor
+	if len(m.rows) == 0 {
+		m.offset = 0
+		return
 	}
-	if m.cursor >= m.offset+h {
-		m.offset = m.cursor - h + 1
+	h, w := m.diffHeight(), codeWidth(m.diffWidth(), m.numberWidth())
+	m.offset = min(m.offset, m.cursor)
+	for m.offset < m.cursor && m.lastShownRow(h, w) < m.cursor {
+		m.offset++
 	}
-	m.offset = min(max(m.offset, 0), max(len(m.rows)-h, 0))
+	m.offset = min(max(m.offset, 0), m.lastOffset(h, w))
 }
 
 func (m *Model) moveCursor(d int) {
@@ -552,10 +593,49 @@ func (m *Model) moveCursor(d int) {
 }
 
 func (m *Model) scrollDiff(d int) {
-	h := m.diffHeight()
-	m.offset = min(max(m.offset+d, 0), max(len(m.rows)-h, 0))
-	m.cursor = min(max(m.cursor, m.offset), m.offset+h-1)
-	m.cursor = min(m.cursor, max(len(m.rows)-1, 0))
+	if len(m.rows) == 0 {
+		return
+	}
+	h, w := m.diffHeight(), codeWidth(m.diffWidth(), m.numberWidth())
+	m.offset = min(max(m.offset+d, 0), m.lastOffset(h, w))
+	m.cursor = min(max(m.cursor, m.offset), m.lastShownRow(h, w))
+}
+
+// rowAt is the diff row on screen line y, and which of the row's screen
+// lines y is. ok is false when y is outside the pane or below the last row,
+// and rowAt gives the nearest row shown instead.
+func (m *Model) rowAt(y int) (i, sub int, ok bool) {
+	_, dy, _ := m.diffRect()
+	k := y - dy - 1 // line dy is the diff title
+	h, w := m.diffHeight(), codeWidth(m.diffWidth(), m.numberWidth())
+	ok = k >= 0 && k < h
+	k = min(max(k, 0), h-1)
+	for i = m.offset; i < len(m.rows); i++ {
+		n := m.rowHeight(i, w)
+		if k < n {
+			return i, k, ok
+		}
+		k -= n
+	}
+	i = max(len(m.rows)-1, 0)
+	if len(m.rows) == 0 {
+		return 0, 0, false
+	}
+	return i, m.rowHeight(i, w) - 1, false
+}
+
+// diffPos is the text position at screen x on screen line sub of row i.
+// Past the end of a wrapped line is its last cell, not the next line's.
+func (m *Model) diffPos(i, sub, x int) textPos {
+	starts := m.rowStarts(i, codeWidth(m.diffWidth(), m.numberWidth()))
+	col := starts[sub] + x - m.diffTextX()
+	if sub > 0 {
+		col = max(col, starts[sub]-1)
+	}
+	if sub+1 < len(starts) {
+		col = min(col, starts[sub+1]-1)
+	}
+	return textPos{i, col}
 }
 
 func (m *Model) jumpHunk(forward bool) {

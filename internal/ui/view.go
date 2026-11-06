@@ -327,15 +327,14 @@ func shortenPath(p string, w int) string {
 func (m *Model) viewDiff(w, h int) []string {
 	lines := []string{m.diffTitle(w)}
 	numW := m.numberWidth()
-	end := min(m.offset+h-1, len(m.rows))
 	curHunk := -1
 	if m.focus == diffPane && m.cursor < len(m.rows) {
 		curHunk = m.rows[m.cursor].hunk
 	}
-	for i := m.offset; i < end; i++ {
+	for i := m.offset; i < len(m.rows) && len(lines) < h; i++ {
 		highlight := i == m.cursor && m.focus == diffPane
 		text, _ := m.selText(i)
-		lines = append(lines, m.renderRow(m.shownRow(i), w, numW, highlight, m.selSpan(i, text), curHunk))
+		lines = append(lines, m.renderRow(m.shownRow(i), w, numW, highlight, m.selSpan(i, text), curHunk)...)
 	}
 	return fill(lines, w, h)
 }
@@ -417,12 +416,14 @@ func (m *Model) numberWidth() int {
 	return max(len(strconv.Itoa(hi)), 3)
 }
 
-// renderRow draws a diff row, with the cells sel of its code selected.
-func (m *Model) renderRow(r row, w, numW int, isCursor bool, sel span, curHunk int) string {
+// renderRow draws a diff row as one or more screen lines, with the cells sel
+// of its code selected. Code wraps at the pane's edge, so long lines such as
+// Markdown paragraphs can be read in full.
+func (m *Model) renderRow(r row, w, numW int, isCursor bool, sel span, curHunk int) []string {
 	gutterW := 1 + numW + 2 + numW + 1 // " old  new "
 	switch r.kind {
 	case infoRow:
-		return fit(dimStyle.Render("  "+r.text), w, base)
+		return []string{fit(dimStyle.Render("  "+r.text), w, base)}
 	case expanderRow:
 		numSt := lipgloss.NewStyle().Background(expNumBg).Foreground(expFg)
 		if isCursor {
@@ -443,7 +444,7 @@ func (m *Model) renderRow(r row, w, numW int, isCursor bool, sel span, curHunk i
 		if isCursor {
 			label += expSt.Foreground(muted).Render("   e: show 20 · E: show all")
 		}
-		return gutter + fit(expSt.Render(label), w-gutterW-1, expSt)
+		return []string{gutter + fit(expSt.Render(label), w-gutterW-1, expSt)}
 	}
 
 	l := r.line
@@ -477,7 +478,7 @@ func (m *Model) renderRow(r row, w, numW int, isCursor bool, sel span, curHunk i
 		}
 		signSt = codeSt.Foreground(red)
 	case diff.NoNewline:
-		return numSt.Render(" "+gutter) + fit(dimStyle.Render("  ⏎ "+l.Text), w-gutterW-1, base)
+		return []string{numSt.Render(" "+gutter) + fit(dimStyle.Render("  ⏎ "+l.Text), w-gutterW-1, base)}
 	}
 	if isChange(r) && !staged && m.tab == changesTab {
 		numSt = lipgloss.NewStyle().Background(offNumBg).Foreground(muted)
@@ -491,30 +492,47 @@ func (m *Model) renderRow(r row, w, numW int, isCursor bool, sel span, curHunk i
 	case r.hunk >= 0 && r.hunk == curHunk:
 		marker = numSt.Foreground(accent).Render("▌")
 	}
-	code := signSt.Render(" "+sign+" ") + m.renderCode(r, codeSt)
-	code = highlightCells(code, span{sel.from + 3, sel.to + 3})
-	return marker + numSt.Render(gutter) + fit(code, w-gutterW-1, codeSt)
+	wrapped, starts := wrapSegments(m.codeSegments(r, codeSt), codeWidth(w, numW), codeSt)
+	lines := make([]string, len(wrapped))
+	for j, code := range wrapped {
+		from, to := starts[j], 1<<30
+		if j+1 < len(starts) {
+			to = starts[j+1]
+		}
+		code = signSt.Render(" "+sign+" ") + code
+		code = highlightCells(code, span{max(sel.from, from) - from + 3, min(sel.to, to) - from + 3})
+		lines[j] = marker + numSt.Render(gutter) + fit(code, w-gutterW-1, codeSt)
+		gutter, sign = strings.Repeat(" ", len(gutter)), " "
+	}
+	return lines
 }
 
-// renderCode draws a diff line's text on st, syntax highlighted.
-func (m *Model) renderCode(r row, st lipgloss.Style) string {
+// codeWidth is how many cells of a diff line's code fit on each screen line
+// of a pane w cells wide, beside the line numbers and the +/- sign.
+func codeWidth(w, numW int) int {
+	return max(w-gutterWidth(numW)-3, 1)
+}
+
+// codeSegments is a diff line's text on st, syntax highlighted.
+func (m *Model) codeSegments(r row, st lipgloss.Style) []segment {
 	text := cleanText(r.line.Text)
 	hl, n := m.newHl, r.line.New
 	if r.line.Kind == diff.Removed {
 		hl, n = m.oldHl, r.line.Old
 	}
 	if n < 1 || n > len(hl) {
-		return st.Render(text)
+		return []segment{{st, text}}
 	}
-	var b, plain strings.Builder
-	for _, seg := range hl[n-1] {
-		b.WriteString(seg.st.Inherit(st).Render(seg.text))
+	segs := make([]segment, len(hl[n-1]))
+	var plain strings.Builder
+	for i, seg := range hl[n-1] {
+		segs[i] = segment{seg.st.Inherit(st), seg.text}
 		plain.WriteString(seg.text)
 	}
 	if plain.String() != text { // the file on disk doesn't match the diff
-		return st.Render(text)
+		return []segment{{st, text}}
 	}
-	return b.String()
+	return segs
 }
 
 // cleanText makes a source line safe to draw: tabs become spaces, and
@@ -641,10 +659,9 @@ func (m *Model) commitButtonX(w int) (left, width int) {
 }
 
 // gutterWidth is the width of the hunk marker plus the two line-number columns.
-func (m *Model) gutterWidth() int {
-	numW := m.numberWidth()
-	return 1 + 1 + numW + 2 + numW + 1
-}
+func (m *Model) gutterWidth() int { return gutterWidth(m.numberWidth()) }
+
+func gutterWidth(numW int) int { return 1 + 1 + numW + 2 + numW + 1 }
 
 // msgLines is the status message wrapped to the screen width, so long errors
 // (git's are often several lines) can be read in full. It's capped at a

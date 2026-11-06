@@ -151,7 +151,8 @@ func (m *Model) diffSelectPos(x, y int) textPos {
 	case i >= m.diffHeight():
 		m.scrollDiff(1)
 	}
-	return textPos{m.dragRow(y), x - m.diffTextX()}
+	i, sub, _ := m.rowAt(y)
+	return m.diffPos(i, sub, x)
 }
 
 // previewSelectPos is diffSelectPos for the preview.

@@ -291,8 +291,8 @@ func (m *Model) handleMouse(ev tea.MouseEvent) {
 		if ev.X < dx || ev.Y <= dy { // divider or diff title line
 			return
 		}
-		i := m.offset + ev.Y - dy - 1
-		if i >= len(m.rows) {
+		i, sub, ok := m.rowAt(ev.Y)
+		if !ok {
 			return
 		}
 		m.focus = diffPane
@@ -306,7 +306,7 @@ func (m *Model) handleMouse(ev tea.MouseEvent) {
 			// like GitHub Desktop.
 			m.dragging, m.dragFrom, m.dragTo = true, i, i
 		case m.rows[i].kind == codeRow:
-			m.startSelection(textPos{i, ev.X - m.diffTextX()})
+			m.startSelection(m.diffPos(i, sub, ev.X))
 		}
 		m.clampCursor()
 	}
@@ -387,10 +387,8 @@ func (m *Model) forwardToInput(msg tea.Msg) (tea.Model, tea.Cmd) {
 // dragRow is the diff row under screen line y during a drag, clamped to the
 // rows on screen when the pointer leaves the pane.
 func (m *Model) dragRow(y int) int {
-	_, dy, _ := m.diffRect()
-	i := m.offset + y - dy - 1 // line dy is the diff title
-	last := min(m.offset+m.diffHeight(), len(m.rows)) - 1
-	return min(max(i, m.offset), last)
+	i, _, _ := m.rowAt(y)
+	return i
 }
 
 // Where the commit form's boxes sit, as line indexes within the form (which
