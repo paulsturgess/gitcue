@@ -121,3 +121,7 @@ go test ./...
 go run .
 ./build        # install to ~/.local/bin/gitcue (and git-cue)
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
