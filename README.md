@@ -42,10 +42,15 @@ Needs Go 1.25+.
 go install github.com/paulsturgess/gitcue@latest
 ```
 
+To run gitcue as `git cue` too, add a `git-cue` link next to the binary:
+
+```sh
+ln -s gitcue "$(go env GOPATH)/bin/git-cue"
+```
+
 ## Usage
 
-Run `gitcue` inside a git repository. `./build` also adds a `git-cue` link,
-so `git cue` works too.
+Run `gitcue`, or `git cue` with the link, inside a git repository.
 
 | Where | Key | Action |
 |---|---|---|
@@ -69,50 +74,68 @@ so `git cue` works too.
 | | `e` / `E` | Expand 20 / all hidden lines above the current change |
 | | `pgup` `pgdown` `g` `G` | Scroll by half a page / to the top / to the bottom |
 
+### Copying text
+
 Copying locally uses the system clipboard; over
-SSH it asks the terminal to set the clipboard (OSC 52), which some
+SSH gitcue asks the terminal to set the clipboard (OSC 52), which some
 terminals need allowing first (in iTerm2: *Applications in terminal may
 access clipboard*). To select text anywhere else, use your terminal's own
 selection by holding Shift while dragging (Option in iTerm2).
 
-In History the panes are commits, the selected commit's files and the diff,
-left to right: `tab` cycles through them, `enter` / `esc` move right / left,
-and `↑` `↓`, `[` / `]`, `n` / `p`, `e` / `E` and `f` work as in Changes.
-`y`, or clicking the short SHA in the commit's details, copies the full SHA.
-Merge commits are shown against their first parent. A commit counts as
-not pushed when it isn't on the branch's upstream or, for a branch without
-one, on any remote branch. Commits from the branch it was made from don't
-count, and nor do ones whose changes the upstream already has, so after
-rebasing onto a newer `main` only what's really new is marked.
-
-On a branch other than the default one, commits that aren't the branch's own
-are dimmed. Git doesn't record which branch a branch was made from, so
-gitcue picks the other branch, local or remote, that it's fewest commits
-ahead of, leaving out branches made from it.
-
-The Branch tab (`3`) shows the branch diff: all the branch's commits combined,
-compared with where it forked from that branch, with its files on the left and
-the details above the diff saying which branch it's compared with. It includes
-your uncommitted changes, staged or not, untracked files included, and says
-so: `w` leaves them out to show only what's committed, and `w` again puts them
-back. Your staging is left as it is. On the default branch the tab is dimmed and
-says why there's nothing to show.
-
-The Unpushed tab (`2`) shows the unpushed diff in the same way, on any branch,
-`main` included: what a push would add to the upstream. It's dimmed when
-there's nothing to push. Changes from the branch it was made from are left
-out, so after rebasing onto a newer `main` it shows only your new work.
-That needs the rebase to have applied cleanly: if you resolved conflicts with
-`main`, the two can't be told apart and you're told so. A branch that's never
-been pushed is all unpushed.
+## Tabs
 
 Each tab's list starts with a row saying what's in it, such as how many files
 are staged or how many commits a diff combines. Pressing a tab's key again
-works its diff out afresh.
+works the tab's diff out afresh.
 
-In the file list, `space` on a partly staged file stages the rest of it, and on
-a fully staged file unstages it. Deleted, renamed and binary files can only be
-toggled as a whole.
+Unpushed, Branch and History all depend on the branch the current branch was
+made from. Git doesn't record which branch a branch was made from,
+so gitcue picks the other branch, local or remote, that the current branch is
+fewest commits ahead of, leaving out branches made from the current branch.
+
+### Changes (`1`)
+
+The Changes tab is where you stage and commit, using the keys above. In the
+file list, `space` on a partly staged file stages the rest of the file, and on
+a fully staged file unstages the file. Deleted, renamed and binary files can
+only be toggled as a whole.
+
+### Unpushed (`2`)
+
+The Unpushed tab shows the unpushed diff on any branch, `main` included: what
+a push would add to the upstream, combined into one diff with the files on
+the left. The tab is dimmed when there's nothing to push. Changes from the
+branch the current branch was made from are left out, so after rebasing onto
+a newer `main` the tab shows only your new work. Leaving those changes out
+needs the rebase to have applied cleanly: if you resolved conflicts with
+`main`, gitcue can't tell your changes from `main`'s and says so. A branch
+that's never been pushed is all unpushed.
+
+### Branch (`3`)
+
+The Branch tab shows the branch diff: all the branch's commits combined,
+compared with where the branch forked from the branch it was made from, with
+the files on the left and the details above the diff saying which branch the
+diff is compared with. The diff includes your uncommitted changes, staged or
+not, untracked files included, and the details say so: `w` leaves the
+uncommitted changes out to show only what's committed, and `w` again puts them
+back. Your staging is left as it is. On the default branch the tab is dimmed
+and says why there's nothing to show.
+
+### History (`4`)
+
+In History the panes are commits, the selected commit's files and the diff,
+left to right: `tab` cycles through the panes, `enter` / `esc` move right /
+left, and `↑` `↓`, `[` / `]`, `n` / `p`, `e` / `E` and `f` work as in Changes.
+`y`, or clicking the short SHA in the commit's details, copies the full SHA.
+Merge commits are shown against their first parent.
+
+A commit counts as not pushed, and is marked `↑`, when the commit isn't on the
+branch's upstream or, for a branch without one, on any remote branch. Commits
+from the branch the current branch was made from don't count, and nor do ones
+whose changes the upstream already has, so after rebasing onto a newer `main`
+only what's really new is marked. On a branch other than the default one,
+commits that aren't the branch's own are dimmed.
 
 ## Development
 
