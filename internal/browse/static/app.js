@@ -64,6 +64,17 @@ function navigate(url, replace = false) {
   route();
 }
 
+// keepClearOf makes scrolling to a heading or line stop below the page's
+// sticky header, as tall as it grows, instead of underneath it.
+const headSize = new ResizeObserver(([entry]) => {
+  $("content").style.scrollPaddingTop = `${entry.target.offsetHeight}px`;
+});
+
+function keepClearOf(head) {
+  headSize.disconnect();
+  headSize.observe(head);
+}
+
 async function route() {
   hideCard();
   const r = parseRoute();
@@ -591,6 +602,7 @@ async function showDir(path) {
 
   // The file tree already lists the folder, so the page shows its README.
   const head = el("div", { class: "file-head" }, el("div", { class: "head-row" }, crumbs(path, true), el("span", { class: "meta" }, folderSummary(node))));
+  keepClearOf(head);
   const page = el("div", {}, head);
   $("content").replaceChildren(page);
   $("content").scrollTop = 0;
@@ -653,6 +665,7 @@ function renderFile(v) {
     el("div", { class: "head-row" }, crumbs(v.path, false), el("span", { class: "meta" }, formatSize(v.size)), actions),
     lastCommit,
   );
+  keepClearOf(head);
 
   const page = el("div", {}, head);
   if (mode !== "changes") {

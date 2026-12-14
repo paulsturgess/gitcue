@@ -76,8 +76,8 @@ func TestPage(t *testing.T) {
 	}
 }
 
-// chromePath finds Chrome: GITCUE_TEST_CHROME, then the places chromedp
-// itself looks.
+// chromePath finds Chrome: GITCUE_TEST_CHROME, then a full Chrome or
+// Chromium, which behave as the browser people use, unlike headless_shell.
 func chromePath() string {
 	if p := os.Getenv("GITCUE_TEST_CHROME"); p != "" {
 		return p
@@ -85,7 +85,7 @@ func chromePath() string {
 	for _, p := range []string{
 		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 		"/Applications/Chromium.app/Contents/MacOS/Chromium",
-		"headless_shell", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+		"chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
 	} {
 		if found, err := exec.LookPath(p); err == nil {
 			return found
@@ -173,8 +173,26 @@ func (p *page) wait(expr string) {
 	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
 	defer cancel()
 	if _, err := chromedp.Run(ctx, chromedp.Poll[chromedp.Void](expr)); err != nil {
-		p.t.Fatalf("waiting for %s: %v", expr, err)
+		p.t.Fatalf("waiting for %s: %v\n%s", expr, err, p.state())
 	}
+}
+
+// state describes what the page shows, for a test that fails in CI, where
+// there's no browser to look at.
+func (p *page) state() string {
+	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
+	defer cancel()
+	v, err := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({
+		url: location.href,
+		title: document.title,
+		focused: document.activeElement?.outerHTML.slice(0, 120),
+		popovers: [...document.querySelectorAll(":popover-open")].map((e) => e.id),
+		content: document.querySelector("#content")?.innerText.slice(0, 400),
+	}, null, 1)`))
+	if err != nil {
+		return "the page's state is unknown: " + err.Error()
+	}
+	return "the page: " + v
 }
 
 func (p *page) waitFor(css string) {
@@ -407,6 +425,8 @@ func testMarkdownPage(p *page) {
 	p.expect(`[...document.querySelectorAll("#outline-menu button")].map(b => b.textContent).join()`, "Alpha,Finder")
 	p.click("#outline-menu button:nth-child(2)")
 	p.expect("location.hash", "#md-finder")
+	// Scrolling to a heading or link stops below the sticky header.
+	p.wait(`getComputedStyle(document.querySelector("#content")).scrollPaddingTop === document.querySelector(".file-head").offsetHeight + "px"`)
 
 	p.hover(".code-block")
 	p.click(".code-block .copy-code")
