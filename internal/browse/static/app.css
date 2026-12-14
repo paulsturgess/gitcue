@@ -1,0 +1,525 @@
+:root {
+  --bg: #ffffff;
+  --bg-side: #f6f8fa;
+  --bg-hover: #eaeef2;
+  /* Cards, menus and buttons sit a step above the page. */
+  --bg-raised: #f6f8fa;
+  --bg-raised-hover: #eaeef2;
+  --bg-button: #f6f8fa;
+  --bg-button-hover: #eaeef2;
+  --border-button: #d0d7de;
+  --bg-selected: #ddf4ff;
+  --bg-line: #fff8c5;
+  --fg: #1f2328;
+  --fg-muted: #656d76;
+  --border: #d0d7de;
+  --guide: #d8dee4;
+  --accent: #0969da;
+  --match: #fae17d;
+  --occurrence: #f2cc6066;
+  --bg-current: #f6f8fa;
+  --modified: #9a6700;
+  --untracked: #1a7f37;
+  --bar-added: #4ac26b;
+  --bar-modified: #54aeff;
+  --bar-deleted: #fa4549;
+  --diff-added: #dafbe1;
+  --diff-removed: #ffebe9;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --bg-side: #010409;
+    --bg-hover: #161b22;
+    --bg-raised: #151b23;
+    --bg-raised-hover: #1c232c;
+    --bg-button: #212830;
+    --bg-button-hover: #2a313c;
+    --border-button: #3d444d;
+    --bg-selected: #1f3a5f;
+    --bg-line: #3b3417;
+    --fg: #e6edf3;
+    --fg-muted: #8d96a0;
+    --border: #3d444d;
+    --guide: #30363d;
+    --accent: #4493f8;
+    --match: #6b5a17;
+    --occurrence: #bb800955;
+    --bg-current: #161b22;
+    --modified: #d29922;
+    --untracked: #3fb950;
+    --bar-added: #2ea043;
+    --bar-modified: #388bfd;
+    --bar-deleted: #f85149;
+    --diff-added: #2ea04326;
+    --diff-removed: #f8514926;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body { height: 100%; margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.5 var(--sans);
+  display: flex;
+  flex-direction: column;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--bg-button);
+  border: 1px solid var(--border-button);
+  border-radius: 6px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+button:hover { background: var(--bg-button-hover); }
+
+kbd {
+  font: 12px var(--mono);
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 4px;
+  margin-left: 4px;
+}
+
+[hidden] { display: none !important; }
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  /* Fixed, so the bar keeps its height when the repo buttons are hidden. */
+  height: 48px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-side);
+  flex: none;
+}
+.brand { font-weight: 600; color: var(--fg); }
+.repo-name { font-family: var(--mono); }
+.spacer { flex: 1; }
+
+.layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+}
+.layout:has(> .side:not([hidden])) { grid-template-columns: var(--side-width, 300px) 1fr; }
+
+.side {
+  position: relative;
+  min-width: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg-side);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.tabs { display: flex; border-bottom: 1px solid var(--border); flex: none; }
+.tabs button {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 8px 12px;
+  border-bottom: 2px solid transparent;
+}
+.tabs button[aria-selected="true"] { border-bottom-color: var(--accent); font-weight: 600; }
+
+.panel { flex: 1; overflow: auto; min-height: 0; }
+
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree { --indent: 16px; padding: 6px 0; font-size: 15px; }
+/* A guide line under each open folder, in line with the folder's chevron. */
+.tree ul {
+  background: linear-gradient(var(--guide), var(--guide)) no-repeat;
+  background-size: 1px 100%;
+  background-position: calc(var(--depth) * var(--indent)) 0;
+}
+.tree .row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 2px 8px 2px calc(8px + var(--depth, 0) * var(--indent));
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tree .row:hover { background: var(--bg-hover); text-decoration: none; }
+.tree .row.selected { background: var(--bg-selected); }
+.tree .row .twisty { width: 16px; height: 16px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--fg-muted); }
+/* A chevron drawn from two borders: pointing right, or down when open. */
+.tree button.row .twisty::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateX(-1px) rotate(-45deg);
+  transition: transform 0.1s;
+}
+.tree button.row[aria-expanded="true"] .twisty::before { transform: translateY(-2px) rotate(45deg); }
+.tree .row .name { overflow: hidden; text-overflow: ellipsis; }
+.tree .ignored > .row { opacity: 0.55; }
+.tree .row.change-M .name, .tree .row.change-M .git-mark { color: var(--modified); }
+.tree .row.change-A .name, .tree .row.change-A .git-mark,
+.tree .row.change-U .name, .tree .row.change-U .git-mark { color: var(--untracked); }
+.tree .row .git-mark { margin-left: auto; padding-left: 8px; font-size: 12px; font-weight: 600; }
+.tree .row .git-dot { margin-left: auto; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--untracked); }
+.tree .row.change-M .git-dot { background: var(--modified); }
+.tree .note { padding: 2px 8px 2px calc(28px + var(--depth, 0) * var(--indent)); color: var(--fg-muted); }
+
+.content { overflow: auto; min-width: 0; min-height: 0; }
+
+.page { padding: 16px 24px; }
+.page h1 { font-size: 22px; margin: 0 0 12px; }
+
+/* Sticky on both axes, so sideways scrolling of long lines leaves it put. */
+.file-head {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  padding: 8px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+/* A long path wraps within the crumbs, keeping the buttons on its row. */
+.head-row { display: flex; align-items: center; gap: 12px; }
+.head-row .crumbs { min-width: 0; }
+.head-row .meta { flex: none; }
+.actions { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.actions button { font-size: 14px; }
+/* A chevron drawn from two borders, as in the file tree, pointing down. */
+.menu-button { display: inline-flex; align-items: center; gap: 8px; }
+.menu-button::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -4px;
+  border-right: 1.5px solid var(--fg-muted);
+  border-bottom: 1.5px solid var(--fg-muted);
+  transform: rotate(45deg);
+}
+#wrap[aria-pressed="true"] { background: var(--bg-selected); border-color: var(--accent); }
+.last-commit { margin-top: 2px; color: var(--fg-muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.last-commit .who { color: var(--fg); }
+.last-commit .hash { font-family: var(--mono); color: var(--fg-muted); }
+.crumbs { font-family: var(--mono); overflow-wrap: anywhere; }
+.crumbs a { color: var(--fg); }
+.meta { color: var(--fg-muted); font-size: 13px; }
+.view-toggle { display: inline-flex; }
+.view-toggle button { border-radius: 0; }
+.view-toggle button + button { margin-left: -1px; }
+.view-toggle button:first-child { border-radius: 6px 0 0 6px; }
+.view-toggle button:last-child { border-radius: 0 6px 6px 0; }
+/* The pressed button draws on top, so its neighbours don't cover its border. */
+.view-toggle button[aria-pressed="true"] { position: relative; background: var(--bg-selected); }
+.notice {
+  margin: 12px 16px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg-muted);
+}
+.message { padding: 24px; color: var(--fg-muted); }
+
+/* The text cursor everywhere in code, even in the gaps after short lines.
+   Long lines scroll the code alone, so the file's header stays put. */
+.source { cursor: text; overflow-x: auto; }
+.source .chroma { margin: 0; padding: 8px 0; background: none; font: 14px/1.55 var(--mono); }
+.source .chroma code { display: block; min-width: max-content; }
+.source .chroma .line { display: flex; }
+.source .chroma .line.current { background: var(--bg-current); }
+.source .chroma .line.hl { background: var(--bg-line); }
+/* Line numbers stay at the left while long lines scroll sideways. */
+.source .chroma .ln {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg);
+  flex: none;
+  min-width: 4.5em;
+  padding: 0 12px 0 8px;
+  text-align: right;
+  color: var(--fg-muted);
+  user-select: none;
+}
+.source .chroma .line.current .ln { background: var(--bg-current); }
+/* Change bars, as VS Code draws them, between the line numbers and the code. */
+.source .chroma .line.chg-added .ln::after,
+.source .chroma .line.chg-modified .ln::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 2px;
+  width: 3px;
+  background: var(--bar-added);
+}
+.source .chroma .line.chg-modified .ln::after { background: var(--bar-modified); }
+.source .chroma .line.chg-deleted .ln::after,
+.source .chroma .line.chg-deleted-below .ln::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -5px;
+  border: 5px solid transparent;
+  border-left-color: var(--bar-deleted);
+}
+.source .chroma .line.chg-deleted-below .ln::after { top: auto; bottom: -5px; }
+.source .chroma .line.hl .ln { background: var(--bg-line); }
+.source .chroma .ln a { color: inherit; }
+.source .chroma .ln a:hover { color: var(--fg); text-decoration: none; }
+.source .blame {
+  flex: none;
+  margin-left: 32px;
+  padding-right: 16px;
+  color: var(--fg-muted);
+  opacity: 0.8;
+  white-space: pre;
+  user-select: none;
+  cursor: default;
+}
+.source .blame:hover { opacity: 1; }
+.source.wrap .chroma code { min-width: 0; }
+/* The code keeps its own width, so the blame follows it as without wrap.
+   On a long line the blame gives way first, down to a quarter of the row. */
+.source.wrap .chroma .cl { flex: 0 1 auto; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.source.wrap .blame { flex: 0 1000 auto; min-width: 25%; overflow: hidden; text-overflow: ellipsis; }
+::highlight(occurrence) { background-color: var(--occurrence); }
+.source .chroma .cl { padding-right: 16px; white-space: pre; tab-size: 4; }
+/* Indent guides: one line per indent level, drawn under the line's text. */
+.source .chroma .line[style*="--levels"] .cl {
+  background-image: repeating-linear-gradient(to right, var(--guide) 0 1px, transparent 1px var(--indent-step));
+  background-size: calc(var(--levels) * var(--indent-step)) 100%;
+  background-repeat: no-repeat;
+}
+
+.image-view { padding: 16px; }
+.image-view img { max-width: 100%; background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+
+.markdown { max-width: 900px; padding: 16px 32px 48px; line-height: 1.6; }
+.markdown h1, .markdown h2 { border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }
+.markdown code { font: 85% var(--mono); background: var(--bg-hover); padding: 0.15em 0.35em; border-radius: 4px; }
+.markdown pre.chroma { padding: 12px 16px; border-radius: 6px; overflow: auto; font: 14px/1.5 var(--mono); background: var(--bg-side); }
+.markdown pre.chroma code { background: none; padding: 0; font-size: inherit; }
+.code-block { position: relative; }
+.code-block .copy-code { position: absolute; top: 8px; right: 8px; font-size: 13px; padding: 1px 8px; opacity: 0; transition: opacity 0.1s; }
+.code-block:hover .copy-code, .code-block .copy-code:focus-visible { opacity: 1; }
+.markdown table { border-collapse: collapse; }
+.markdown th, .markdown td { border: 1px solid var(--border); padding: 4px 12px; }
+.markdown img { max-width: 100%; }
+.markdown blockquote { margin-left: 0; padding-left: 16px; border-left: 4px solid var(--border); color: var(--fg-muted); }
+
+
+.home-page { max-width: 880px; }
+.home-head { display: flex; align-items: baseline; gap: 12px; }
+.repo-filter {
+  width: 100%;
+  margin: 4px 0 20px;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.repo-filter:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.repo-cards { display: flex; flex-direction: column; gap: 12px; }
+.repo-card { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg-raised); }
+.tree-link { display: block; padding: 10px 16px; color: var(--fg); }
+.tree-link:hover { background: var(--bg-raised-hover); text-decoration: none; }
+.tree-link + .worktrees, .worktrees .tree-link + .tree-link { border-top: 1px solid var(--border); }
+.tree-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.tree-name { font-weight: 600; overflow-wrap: anywhere; }
+.tree-link.main .tree-name { font-size: 17px; }
+.branch-pill {
+  font: 12px var(--mono);
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.branch-pill.unusual { color: var(--accent); border-color: var(--accent); }
+.when { margin-left: auto; color: var(--fg-muted); font-size: 13px; white-space: nowrap; }
+.uncommitted { margin-left: auto; color: var(--modified); font-size: 13px; white-space: nowrap; }
+.uncommitted + .when { margin-left: 12px; }
+.subject { display: block; margin-top: 2px; color: var(--fg-muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Worktrees sit inside their repo's card, joined by a guide line. */
+.worktrees .tree-link { padding-left: 40px; background: linear-gradient(var(--guide), var(--guide)) 24px 0 / 1px 100% no-repeat; }
+.worktrees .tree-link:hover { background-color: var(--bg-raised-hover); }
+
+.search-box { display: flex; gap: 4px; padding: 8px; }
+.search-box input { flex: 1; min-width: 0; font: inherit; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.toggle { font-family: var(--mono); padding: 3px 6px; }
+.toggle[aria-pressed="true"] { background: var(--bg-selected); border-color: var(--accent); }
+.search-status { margin: 0; padding: 0 8px 6px; color: var(--fg-muted); font-size: 13px; }
+.search-results { font-size: 14px; }
+.search-file { margin-bottom: 6px; }
+.search-file .path { display: block; padding: 2px 8px; font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
+.search-file a.hit { display: flex; gap: 8px; padding: 1px 8px 1px 16px; color: var(--fg); font-family: var(--mono); }
+.search-file a.hit:hover { background: var(--bg-hover); text-decoration: none; }
+.search-file .num { color: var(--fg-muted); flex: none; min-width: 3em; text-align: right; }
+.search-file .text { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+mark { background: var(--match); color: inherit; border-radius: 2px; }
+
+.finder {
+  width: min(640px, calc(100vw - 32px));
+  margin: 10vh auto auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 8px 32px #0005;
+}
+.finder::backdrop { background: #0003; }
+.finder input { width: 100%; font: 17px var(--sans); padding: 10px 14px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--fg); outline: none; }
+.finder-list { list-style: none; margin: 0; padding: 4px 0; max-height: 60vh; overflow: auto; }
+.finder-list li { padding: 3px 14px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; white-space: nowrap; }
+.finder-list li.active { background: var(--bg-selected); }
+.finder-list .base { font-weight: 600; }
+.finder-list .dir { color: var(--fg-muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.finder-list .empty { color: var(--fg-muted); cursor: default; }
+.finder-list .tag { margin-left: auto; padding-left: 12px; color: var(--fg-muted); font-size: 12px; }
+
+.token-help { max-width: 720px; }
+.token-help p { margin: 0 0 12px; }
+.command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-side);
+}
+.command code { flex: 1; font: 15px var(--mono); white-space: nowrap; overflow-x: auto; user-select: all; }
+
+/* The sidebar's drag handle straddles its right border. */
+.resizer {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  width: 8px;
+  height: 100%;
+  z-index: 2;
+  cursor: col-resize;
+  outline: none;
+}
+.resizer:hover, .resizer:focus-visible, body.resizing .resizer {
+  background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
+  transition: background 0s 0.15s;
+}
+body.resizing { cursor: col-resize; user-select: none; }
+
+/* Popover menus: Copy and the Markdown outline. */
+.menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 200px;
+  max-width: min(420px, calc(100vw - 16px));
+  overflow: auto;
+  padding: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  box-shadow: 0 8px 24px #0004;
+}
+.menu button {
+  display: block;
+  width: 100%;
+  padding: 4px 14px 4px calc(14px + var(--depth, 0) * 14px);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.menu button:hover, .menu button:focus-visible { background: var(--bg-selected); outline: none; }
+.menu-note { margin: 0; padding: 6px 14px; color: var(--fg-muted); font-size: 14px; }
+.menu .history-item { display: flex; flex-direction: column; padding-top: 6px; padding-bottom: 6px; }
+.history-subject { overflow: hidden; text-overflow: ellipsis; }
+.history-meta { color: var(--fg-muted); font-size: 12px; }
+#history-menu { width: min(420px, calc(100vw - 16px)); }
+
+/* The card that opens over a blamed line or the file's last commit. */
+.commit-card {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  color: var(--fg);
+  z-index: 50;
+  overflow: auto;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  box-shadow: 0 8px 32px #0005;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.card-head { margin-bottom: 6px; }
+.card-subject { font-weight: 600; }
+.card-body { max-width: none; padding: 8px 0 0; font-size: 14px; }
+.card-body > :first-child { margin-top: 0; }
+.card-body h1, .card-body h2, .card-body h3 { font-size: 16px; border: 0; padding: 0; margin: 12px 0 4px; }
+.card-foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 13px; }
+.card-foot button { font-size: 13px; padding: 1px 8px; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 60;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px);
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+/* The Changes view: a unified diff with both sides' line numbers. */
+.diff { margin: 0; padding: 8px 0 24px; background: none; font: 14px/1.55 var(--mono); overflow-x: auto; }
+.diff .hunk-head { position: sticky; left: 0; padding: 4px 16px; margin: 8px 0 2px; color: var(--fg-muted); background: var(--bg-side); white-space: pre; }
+.diff .dline { display: flex; min-width: max-content; }
+.diff .dline.added { background: var(--diff-added); }
+.diff .dline.removed { background: var(--diff-removed); }
+.diff .dline.note { color: var(--fg-muted); font-style: italic; }
+.diff .dn { flex: none; width: 4.5em; padding-right: 8px; text-align: right; color: var(--fg-muted); user-select: none; }
+.diff a.dn:hover { color: var(--fg); }
+.diff .sign { flex: none; width: 2ch; text-align: center; color: var(--fg-muted); user-select: none; }
+.diff .dcode { white-space: pre; padding-right: 16px; tab-size: 4; }
+
+.search-filters { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 8px; }
+.search-filters input { font: 14px var(--sans); padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+#search-more[aria-expanded="true"] { background: var(--bg-selected); border-color: var(--accent); }

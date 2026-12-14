@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Builds a folder of repos for testing gitcue browse, in the empty or new
+# folder given. The Go tests use it, and so can browser checks:
+#   internal/browse/testdata/make-fixture /tmp/fixture
+#   gitcue browse --ignored /tmp/fixture/src
+set -euo pipefail
+
+out="${1:?usage: make-fixture <dir>}"
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+src="$out/src"
+mkdir -p "$src"
+
+g() {
+  git -c user.name=Fixture -c user.email=fixture@example.com \
+    -c commit.gpgsign=false -c init.defaultBranch=main "$@"
+}
+
+# A file outside every repo, for a symlink to try to reach.
+echo "secret outside the repos" > "$out/outside.txt"
+
+alpha="$src/alpha"
+mkdir -p "$alpha/docs" "$alpha/app/models" "$alpha/log" "$alpha/tmp/cache" \
+  "$alpha/node_modules/pkg/lib"
+cd "$alpha"
+g init -q
+
+cat > .gitignore <<'EOF'
+/tmp/
+/node_modules/
+/log/*
+!/log/.keep
+.env*.local
+*.log
+EOF
+
+cat > README.md <<'EOF'
+# Alpha
+
+See the [guide](docs/guide.md#setup), the [model](/app/models/user.rb) and
+its [greeting](app/models/user.rb#L3). Jump to [Finder](#finder).
+
+## Finder
+
+A heading whose ID would clash with the page's own finder dialog.
+
+![logo](docs/logo.png)
+
+| Column | Value |
+|---|---|
+| one | 1 |
+
+- [x] done
+- [ ] not done
+
+```go
+package main
+
+func main() { println("hi") }
+```
+
+<script>alert("raw html must not run")</script>
+
+[external](https://example.com)
+
+An autolink that must stay text: <javascript:alert(1)>
+EOF
+
+cat > docs/guide.md <<'EOF'
+# Guide
+
+## Setup
+
+Back to the [README](../README.md).
+EOF
+
+base64 -d > docs/logo.png <<'EOF'
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==
+EOF
+
+cat > app/models/user.rb <<'EOF'
+class User
+  def greeting
+    "needle in a haystack"
+  end
+end
+EOF
+
+printf 'binary\0data\n' > app/blob.bin
+for i in $(seq 1 40000); do echo "line $i of a big file, padded out to make it longer than one megabyte"; done > big.txt
+ln -s ../../outside.txt escape.txt
+ln -s README.md readme-link.md
+ln -s .env.local env-link
+ln -s .git/config git-config-link
+echo "deleted from the working tree, still in the index" > deleted.txt
+# A file whose name git would read as a pattern matching note.txt too.
+echo "a note" > docs/note.txt
+echo "a file called n?te.txt" > 'docs/n?te.txt'
+touch log/.keep
+
+g config user.email fixture@example.com
+g add -A
+g commit -q -m "alpha"
+
+# A second commit with a pull request and issues in its message, and a
+# GitHub remote for links to them.
+cat >> app/models/user.rb <<'EOF'
+
+class Farewell
+  def message
+    "goodbye"
+  end
+end
+EOF
+echo "goodbye" >> docs/note.txt
+g commit -q -a -m "feat(user): say goodbye (#34)" -m 'Closes #12.
+
+## What
+
+Adds `Farewell`, but not `#99`, nor <javascript:alert(2)>.'
+g remote add origin git@github.com:example/alpha.git
+g update-ref refs/remotes/origin/main HEAD
+g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+
+rm deleted.txt
+
+# Changes not committed yet: a changed line, a deleted one and an added one.
+cat > docs/guide.md <<'EOF'
+# The guide
+
+## Setup
+Back to the [README](../README.md).
+An uncommitted line.
+EOF
+echo "not committed yet" >> docs/note.txt
+
+# Untracked files git doesn't ignore, and files it does.
+echo "a file not committed yet, with a needle" > new.txt
+echo "SECRET_KEY_BASE=development-only" > .env.local
+echo "DATABASE_URL=postgres://localhost/test" > .env.test.local
+echo "needle in the cache" > tmp/cache/entry.txt
+echo "module.exports = 'needle'" > node_modules/pkg/lib/index.js
+for i in $(seq 1 30000); do echo "Started GET /needle/$i for 127.0.0.1"; done > log/development.log
+echo "needle in a log with no .log name" > log/server.out
+
+# A worktree, kept where dev keeps them.
+g worktree add -q -b feature "$src/worktrees/alpha/feature"
+echo "only on the feature branch" > "$src/worktrees/alpha/feature/feature.txt"
+
+# A second repo, and a folder that isn't a repo.
+mkdir -p "$src/beta"
+cd "$src/beta"
+g init -q
+echo "# Beta" > README.md
+g add -A
+g commit -q -m "beta"
+
+mkdir -p "$src/notes"
+echo "not in a repo" > "$src/notes/todo.txt"
