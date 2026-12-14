@@ -20,6 +20,8 @@ const usage = `gitcue: review, stage and commit changes.
 
 Usage: gitcue            (run inside a git repository)
        git cue           (same thing, when git-cue is on your PATH)
+       gitcue browse     (browse the repos under ~/src in a web browser;
+                          see gitcue browse --help)
 
 Files pane:  ↑↓ select · s stage/unstage file · enter view diff
 Diff pane:   ↑↓ move · n/p next/prev change · [ ] prev/next file
@@ -37,6 +39,8 @@ func main() {
 		case "-v", "--version", "version":
 			fmt.Println("gitcue", version)
 			return
+		case "browse":
+			os.Exit(runBrowse(os.Args[2:]))
 		case "-h", "--help", "help":
 			fmt.Print(usage)
 			return

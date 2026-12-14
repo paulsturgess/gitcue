@@ -17,6 +17,8 @@ import (
 // Repo is a git working tree.
 type Repo struct {
 	Root string
+	// Env is added to the environment of every git command run for the repo.
+	Env []string
 
 	baseCache branchBaseCache
 }
@@ -50,6 +52,16 @@ var diffConfig = []string{
 	"-c", "core.quotePath=false",
 }
 
+// Run runs git in dir and returns its standard output.
+func Run(dir string, args ...string) (string, error) {
+	return run(dir, "", args...)
+}
+
+// RunEnv is Run with env added to git's environment.
+func RunEnv(dir string, env []string, args ...string) (string, error) {
+	return runEnv(dir, "", env, args...)
+}
+
 func run(dir, stdin string, args ...string) (string, error) {
 	return runEnv(dir, stdin, nil, args...)
 }
@@ -81,7 +93,7 @@ func runEnv(dir, stdin string, env []string, args ...string) (string, error) {
 }
 
 func (r *Repo) git(stdin string, args ...string) (string, error) {
-	return run(r.Root, stdin, args...)
+	return runEnv(r.Root, stdin, r.Env, args...)
 }
 
 func exitCode(err error) int {

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gitcue browse</title>
+<link rel="stylesheet" href="/_/chroma.css">
+<link rel="stylesheet" href="/_/static/app.css">
+<script src="/_/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">gitcue browse</a>
+  <span class="repo-name" id="repo-name"></span>
+  <span class="spacer"></span>
+  <button type="button" id="open-finder" hidden>Go to file <kbd>Ctrl P</kbd></button>
+  <button type="button" id="reload" hidden title="Ask git for the repo's files again">Reload files</button>
+</header>
+<div class="layout" id="layout">
+  <aside class="side" id="side" hidden>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tab-files" aria-selected="true">Files</button>
+      <button type="button" role="tab" id="tab-search" aria-selected="false">Search <kbd>Ctrl ⇧ F</kbd></button>
+    </div>
+    <div id="files-panel" class="panel">
+      <ul class="tree" id="tree"></ul>
+    </div>
+    <div id="search-panel" class="panel" hidden>
+      <div class="search-box">
+        <input type="search" id="search-input" placeholder="Search" autocomplete="off" spellcheck="false">
+        <button type="button" id="search-case" class="toggle" aria-pressed="false" title="Match case">Aa</button>
+        <button type="button" id="search-word" class="toggle" aria-pressed="false" title="Match whole word"><u>ab</u></button>
+        <button type="button" id="search-regex" class="toggle" aria-pressed="false" title="Regular expression">.*</button>
+        <button type="button" id="search-more" class="toggle" aria-expanded="false" title="Files to include or exclude">⋯</button>
+      </div>
+      <div class="search-filters" id="search-filters" hidden>
+        <input type="text" id="search-include" placeholder="Files to include, such as app/**/*.rb" autocomplete="off" spellcheck="false">
+        <input type="text" id="search-exclude" placeholder="Files to exclude, such as spec" autocomplete="off" spellcheck="false">
+      </div>
+      <p class="search-status" id="search-status"></p>
+      <div class="search-results" id="search-results"></div>
+    </div>
+    <div class="resizer" id="resizer" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" tabindex="0"></div>
+  </aside>
+  <main class="content" id="content"></main>
+</div>
+<dialog class="finder" id="finder">
+  <input type="text" id="finder-input" placeholder="Go to file" autocomplete="off" spellcheck="false">
+  <ul class="finder-list" id="finder-list"></ul>
+</dialog>
+<div class="commit-card" id="commit-card" popover="manual"></div>
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -34,6 +34,10 @@ agree with what gitcue shows.
 
 Deliberately out of scope: push/pull, merging, rebasing, branch switching.
 
+`gitcue browse` is a separate, read-only mode for reading code in a web
+browser when your editor can't see the disk it's on, such as code inside a VM
+or container. See [Browsing code](#browsing-code).
+
 ## Install
 
 Needs Go 1.25+.
@@ -137,6 +141,82 @@ whose changes the upstream already has, so after rebasing onto a newer `main`
 only what's really new is marked. On a branch other than the default one,
 commits that aren't the branch's own are dimmed.
 
+## Browsing code
+
+`gitcue browse [dir]` serves a web page for browsing every git repo directly
+under `dir` (default `~/src`), and each repo's worktrees:
+
+- A **repo list** showing each repo and worktree with its branch, latest
+  commit and how many changes aren't committed yet, with a filter box
+- A **file tree** of the files git lists: tracked files and new files git
+  doesn't ignore. Never `node_modules` or build output, unless you ask.
+  Files changed since the last commit are marked M (modified), A (added) or
+  U (untracked), and folders holding them get a dot. The page asks git again
+  when you come back to its tab
+- **Highlighted files** with line numbers and indent guides. Click a number
+  to link to the line, and shift-click another to link to the range. Select
+  a word to highlight everywhere else it appears. **Wrap** (`Alt+Z` or `⌥Z`)
+  wraps long lines. Lines changed since the last commit get VS Code's change
+  bars, and **Changes** shows the file's uncommitted changes as a diff
+- **Blame**, as GitLens shows it: click a line to see who last changed it,
+  when, and the commit's subject. Hover over that for the whole commit
+  message, with links to the commit and its pull request on GitHub. The
+  file's header shows the commit that last changed the file, and **History**
+  lists the latest 50 commits that changed it, each opening what that commit
+  changed in the file
+- **Copy** the file's relative path, or its URL on GitHub with the selected
+  lines. GitHub links point at the tree's branch when origin has it,
+  otherwise at origin's default branch
+- **Markdown** rendered, with a Source/Preview toggle, an outline of the
+  headings, and a Copy button on each code block. Relative links and images
+  open from the same repo. Raw HTML in Markdown is left out, and images
+  from other sites, such as CI badges, don't load, so the page never
+  contacts another site
+- **Go to file** (`Ctrl+P` or `⌘P`): a fuzzy finder that filters as you type,
+  and lists the files you opened most recently before you type
+- **Search** (`Ctrl+Shift+F` or `⌘⇧F`): plain text or a regular expression,
+  whole words if you like, with results streamed as they're found. **⋯**
+  narrows the search to files to include or exclude, such as `app/**/*.rb`. Log files (`*.log` and anything
+  under a `log/` folder) aren't searched
+- Every file, folder and line has its own URL, so the back button and
+  bookmarks work
+
+Each repo's file list is read from git when you open the repo. **Reload
+files** reads the list again, for files created since.
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--addr` | `127.0.0.1:7070` | The address to listen on |
+| `--ignored` | off | Also show the files git ignores, such as `.env.local`, to debug an app from config that never goes into git. Each wholly ignored folder, such as `node_modules/`, shows dimmed and loads only when expanded. The finder and search include ignored files but never what's inside ignored folders |
+| `--url` | | Print the URL with the access token and exit |
+
+### Access token
+
+Every request for repo data needs an access token. `gitcue browse` makes the
+token on its first start, keeps the token in `gitcue/browse-token` under your
+config folder (`~/.config` on Linux), and prints a URL carrying the token
+after a `#`, the part of a URL browsers never send to a server. Opening that
+URL once saves the token in that browser, after which `http://localhost:7070/`
+works on its own. `gitcue browse --url` prints the URL again. Delete the token
+file and restart to shut every browser out.
+
+The browser keeps the token in the page's own storage rather than a cookie,
+because browsers send a `localhost` cookie to every port, so any other app
+you open on `localhost` would receive the token.
+
+The token matters when `gitcue browse` has to listen on an address other
+processes can reach. For example, a port published from a VM may need
+`--addr 0.0.0.0:7070`, which other containers on the VM can also reach.
+
+The server also refuses any request whose `Host` isn't `localhost` or
+`127.0.0.1`, so a web page can't reach the server through DNS rebinding.
+Files are only served from the repo's file list, through Go's `os.Root`, so
+`..`, absolute paths and symlinks that lead out of the repo are refused. A
+symlink is only followed to a file that's in the list too.
+
+Large files show their first 1 MB, and logs their last 1 MB. Search skips
+files over 1 MB and binary files, and stops at 1,000 matches.
+
 ## Development
 
 ```sh
@@ -144,6 +224,15 @@ go test ./...
 go run .
 ./build        # install to ~/.local/bin/gitcue (and git-cue)
 ```
+
+`internal/browse/testdata/make-fixture <dir>` builds the folder of repos the
+`gitcue browse` tests use, for trying the browser by hand too:
+`gitcue browse --ignored <dir>/src`.
+
+`TestPage` drives the `gitcue browse` page in headless Chrome. It finds
+Chrome through `GITCUE_TEST_CHROME` or the usual install paths, and skips
+when there's none, except in CI (`CI` set), where a missing Chrome fails it.
+`go test -short` leaves it out.
 
 ## License
 
