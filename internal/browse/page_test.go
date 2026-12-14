@@ -7,13 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/cdproto/runtime"
+	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -32,6 +33,11 @@ func TestPage(t *testing.T) {
 		t.Fatal("no Chrome to run the browser tests: install Chrome or set GITCUE_TEST_CHROME")
 	default:
 		t.Skip("no Chrome found: set GITCUE_TEST_CHROME to run the browser tests")
+	}
+	// GitHub's Ubuntu runners block the user namespaces Chrome's sandbox
+	// needs. The browser only loads the test's own pages, on a throwaway VM.
+	if os.Getenv("CI") != "" && runtime.GOOS == "linux" {
+		opts = append(opts, chromedp.NoSandbox)
 	}
 
 	srv := httptest.NewServer(newServer(t, true))
@@ -102,7 +108,7 @@ func newPage(t *testing.T, browserCtx context.Context, base string) *page {
 	var mu sync.Mutex
 	var thrown []string
 	if err := chromedp.Listen(ctx, func(ev any) {
-		if e, ok := ev.(*runtime.EventExceptionThrown); ok {
+		if e, ok := ev.(*cdpruntime.EventExceptionThrown); ok {
 			mu.Lock()
 			d := e.ExceptionDetails
 			msg := d.Text
