@@ -114,7 +114,7 @@ func TestNeedsToken(t *testing.T) {
 		return request(h, target, "localhost:7070", token).Code
 	}
 
-	for _, page := range []string{"/", "/alpha/-/README.md", "/_/static/app.js", "/_/chroma.css"} {
+	for _, page := range []string{"/", "/alpha/-/README.md", "/_/static/app.js", "/_/static/favicon.svg", "/_/chroma.css"} {
 		if code := send(page, ""); code != http.StatusOK {
 			t.Errorf("page shell %s without a token: got %d, want 200", page, code)
 		}
